@@ -20,12 +20,11 @@ function mcpToken(botId: string): string {
  * events Hermes streams, so the turn loop treats every harness alike.
  */
 
-export type HarnessId = 'hermes' | 'codex' | 'claude-code' | 'pi' | 'opencode' | 'deepseek';
+export type HarnessId = 'codex' | 'claude-code' | 'pi' | 'opencode' | 'deepseek';
 
 interface HarnessDef { id: HarnessId; name: string; subscription: string; command?: string[] }
 
 export const HARNESSES: HarnessDef[] = [
-  { id: 'hermes', name: 'Hermes', subscription: 'Any provider set in its Engine panel' },
   { id: 'codex', name: 'Codex', subscription: 'ChatGPT', command: ['codex-acp'] },
   { id: 'claude-code', name: 'Claude Code', subscription: 'Claude', command: ['claude-agent-acp'] },
   { id: 'pi', name: 'Pi', subscription: 'Its own providers', command: ['pi-acp'] },

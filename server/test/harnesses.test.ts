@@ -11,10 +11,11 @@ process.env.BL_SESSION_SECRET = 'test-secret';
 
 const mod = await import('../src/harness.js');
 
-test('the harness list is the six options, Hermes first', () => {
+test('the harness list is the five ACP options', () => {
   const ids = mod.HARNESSES.map((h: { id: string }) => h.id);
-  assert.deepEqual(ids, ['hermes', 'codex', 'claude-code', 'pi', 'opencode', 'deepseek']);
-  assert.equal(mod.HARNESSES[0].command, undefined, 'Hermes runs in-process, it has no adapter');
+  assert.deepEqual(ids, ['codex', 'claude-code', 'pi', 'opencode', 'deepseek']);
+  // Every option here speaks ACP; Hermes runs in-process and belongs to Bot HQ, not to lite.
+  assert.ok(mod.HARNESSES.every((h: { command?: string[] }) => h.command?.length), 'every lite harness has an adapter command');
 });
 
 test('DeepSeek Harness is an ACP harness: dsh --profile acp', () => {
