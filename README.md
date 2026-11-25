@@ -30,7 +30,7 @@ and is deliberately not built.
 
 ## Harnesses
 
-Every non-Hermes option speaks ACP over stdio, so adding one is a row in `server/src/harness.ts`:
+Every option here speaks ACP over stdio, so adding one is a row in `server/src/harness.ts`:
 
 ```ts
 { id: 'deepseek', name: 'DeepSeek Harness', subscription: 'Its own providers', command: ['dsh', '--profile', 'acp'] }
@@ -41,8 +41,8 @@ Every non-Hermes option speaks ACP over stdio, so adding one is a row in `server
 service environment, or pick an OpenRouter-routed model with `OPENROUTER_API_KEY` set — the
 harness passes both through to the adapter process.
 
-Hermes is listed but not an ACP harness: it needs Bot HQ's gateway, so a bot on Hermes answers
-`this harness is not an ACP harness` here. Pick a real harness.
+Hermes is deliberately absent: it has no adapter process, it runs in-process in Bot HQ's engine
+loop, which lite does not ship. Listing it here only produced a turn that failed.
 
 ## Config
 
