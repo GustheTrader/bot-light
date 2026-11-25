@@ -1,13 +1,24 @@
 const $ = (id) => document.getElementById(id);
+// ?token=… on first open: keep it, then drop it from the address bar.
+{
+  const u = new URL(location.href);
+  const t = u.searchParams.get('token');
+  if (t) { localStorage.setItem('bl_token', t); u.searchParams.delete('token'); history.replaceState({}, '', u); }
+}
 let bots = [];
 let harnesses = [];
 let current = null;
 let busy = false;
 
+const authHeaders = () => {
+  const t = localStorage.getItem('bl_token');
+  return t ? { Authorization: `Bearer ${t}` } : {};
+};
+
 const api = async (url, opts = {}) => {
   const r = await fetch(url, {
     ...opts,
-    headers: { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
+    headers: { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...authHeaders(), ...(opts.headers || {}) },
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || `request failed (${r.status})`);
@@ -111,7 +122,7 @@ async function send(text) {
   try {
     const r = await fetch(`/api/bots/${current.id}/turns`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders() },
       body: JSON.stringify({ input: text }),
     });
     if (!r.ok || !r.body) {

@@ -25,6 +25,31 @@ const STANDING =
   'Answer in the conversation. When you run commands or edit files, say what you did in one line.';
 
 const app = new Hono();
+/**
+ * One shared secret in front of everything. Lite has no accounts, so this is what keeps a bot that
+ * can run shell commands off the open internet: the browser keeps the token in localStorage, curl
+ * sends it as a bearer, and `?token=` stores it once and redirects to the clean URL.
+ */
+app.use('*', async (c, next) => {
+  if (!env.accessToken) return next();
+  if (c.req.path === '/api/health') return next();
+
+  const given = c.req.query('token');
+  if (given && timingSafeEqual(given, env.accessToken)) {
+    return c.body(null, 302, { location: c.req.path, 'set-cookie': `bl_token=${env.accessToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000` });
+  }
+  const header = c.req.header('authorization') ?? '';
+  const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7) : '';
+  const cookie = (c.req.header('cookie') ?? '').match(/(?:^|;\s*)bl_token=([^;]+)/)?.[1] ?? '';
+  if (timingSafeEqual(bearer, env.accessToken) || timingSafeEqual(decodeURIComponent(cookie), env.accessToken)) return next();
+  return c.json({ error: 'Bot Light is locked: open it with ?token=… once, or send the token as a bearer' }, 401);
+});
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
 
 app.get('/api/health', (c) => c.json({ ok: true, harnesses: HARNESSES.length, port: env.port }));
 

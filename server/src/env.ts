@@ -29,4 +29,6 @@ export const env = {
   ownerId: process.env.BL_OWNER_ID ?? 'owner',
   /** Empty means no MCP server of our own; bots get the harness's own tools only. */
   mcpBaseUrl: process.env.BL_MCP_BASE_URL ?? '',
+  /** Unset keeps the app loopback-only. Set it before the app is reachable from anywhere else. */
+  accessToken: process.env.BL_ACCESS_TOKEN ?? '',
 };
