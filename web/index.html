@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bot Light</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <aside>
+      <div class="brand">Bot Light</div>
+      <button id="add">New bot</button>
+      <ul id="bots"></ul>
+      <div id="harnesses" class="small muted"></div>
+    </aside>
+    <main>
+      <header><h2 id="head">Pick a bot</h2></header>
+      <div id="log">
+        <p class="muted">One server, one owner, one bot per conversation. Bots run your own subscription harnesses.</p>
+      </div>
+      <form id="say" hidden>
+        <textarea id="input" rows="2" placeholder="Message…  (Enter to send, Shift+Enter for a new line)"></textarea>
+        <button id="send" type="submit">Send</button>
+      </form>
+    </main>
+
+    <dialog id="make">
+      <form id="make-form" method="dialog">
+        <h2>New bot</h2>
+        <label>Name<input name="name" required autocomplete="off" placeholder="Scout" /></label>
+        <label>Harness<select name="harness" id="harness-select"></select></label>
+        <label>Model<select name="model" id="model-select"></select></label>
+        <menu>
+          <button class="ghost" type="button" onclick="document.getElementById('make').close()">Cancel</button>
+          <button type="submit">Create</button>
+        </menu>
+      </form>
+    </dialog>
+    <script src="/app.js"></script>
+  </body>
+</html>
