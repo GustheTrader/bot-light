@@ -3,6 +3,9 @@
 The core of Bot HQ without the fleet: **one chat window per bot**, driven by whichever agent
 harness you are signed into. No screens, no VNC, no voice, no teams, no RevOpt, no Composio.
 
+**Not a developer?** Read [`GETTING-STARTED.md`](GETTING-STARTED.md) instead — same app, no jargon,
+with the demo walk-through and the "something went wrong" table.
+
 Run: `npm install && npm run build && npm start` (server on `PORT`, default `8811`; data in
 `BL_DATA_DIR`, default `/root/grokbot-lite`). It prints the URL to open, including the access
 token it generates on first boot; the token lives in `<dataDir>/token` (0600) and gates every
