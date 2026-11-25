@@ -1,64 +1,58 @@
 # bot-light
 
-The core of Bot HQ without the fleet: one machine, a handful of bots, real harnesses, and a chat
-window that shows the work. No Orgo screens, no VNC, no Composio, no voice, no teams, no RevOpt.
+The core of Bot HQ without the fleet: **one chat window per bot**, driven by whichever agent
+harness you are signed into. No screens, no VNC, no voice, no teams, no RevOpt, no Composio.
 
-Built from the Bot HQ substrate, not a rewrite: `server/src/harness.ts` is the ACP harness runner —
-one adapter process per bot, streaming the agent's updates as chat events — carried over with its
-tests, so a fix lands in both projects.
+Run: `npm install && npm run build && npm start` (server on `PORT`, default `8811`; data in
+`BL_DATA_DIR`, default `/root/grokbot-lite`). Web UI is served at `/`.
 
-## Run
+## What it keeps
 
-```bash
-npm install
-npm run dev                 # server + API on :8811
-```
-
-Open `http://127.0.0.1:8811`. Data (SQLite, per-bot homes, work dirs) lives in `BL_DATA_DIR`,
-default `/root/grokbot-lite`.
+| | |
+|---|---|
+| **Harnesses** | Hermes (built in), Codex, Claude Code, Pi, OpenCode, DeepSeek Harness |
+| **Chat** | turns stream to the page as they happen; tool calls show as one line each |
+| **History** | every turn is a row in `lite.db`; a bot keeps its conversation across restarts |
+| **Approvals** | an ACP permission request becomes a card you answer (allow / always / deny) |
+| **Isolation** | each bot gets its own `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`; sign-ins are symlinked in, never copied |
+| **Turn caps** | `BH_MAX_CONCURRENT_<HARNESS>` (default 2) turns per harness, so one plan's concurrency limit shows up as a wait, not a hang |
 
 ## Harnesses
 
-| id | program | sign-in |
+Every non-Hermes option speaks ACP over stdio, so adding one is a row in `server/src/harness.ts`:
+
+```ts
+{ id: 'deepseek', name: 'DeepSeek Harness', subscription: 'Its own providers', command: ['dsh', '--profile', 'acp'] }
+```
+
+**DeepSeek Harness needs a key.** `dsh` boots and serves ACP without one, but a turn fails with
+`no API key for provider route "deepseek-official"`. Either export `DEEPSEEK_API_KEY` in the
+service environment, or pick an OpenRouter-routed model with `OPENROUTER_API_KEY` set — the
+harness passes both through to the adapter process.
+
+Hermes is listed but not an ACP harness: it needs Bot HQ's gateway, so a bot on Hermes answers
+`this harness is not an ACP harness` here. Pick a real harness.
+
+## Config
+
+| var | default | meaning |
 |---|---|---|
-| `hermes` | built in | — (not wired in lite yet) |
-| `codex` | `codex-acp` | ChatGPT |
-| `claude-code` | `claude-agent-acp` | Claude |
-| `pi` | `pi-acp` | its own providers |
-| `opencode` | `opencode acp` | its own providers |
-| `deepseek` | `dsh --profile acp` | `DEEPSEEK_API_KEY` |
+| `PORT` | `8811` | HTTP port (process mode: bind explicitly) |
+| `BL_DATA_DIR` | `/root/grokbot-lite` | `lite.db`, session secret, bot work folders |
+| `BL_WORK_ROOT` | `<data>/work` | where each bot's `cwd` lives |
+| `BL_BOT_HOME` | `isolated` | `shared` reverts to one set of tool config dirs |
+| `BH_HARNESS_PERMISSIONS` | `ask` | `allow` grants every ACP permission, `deny` refuses all |
+| `BH_MAX_CONCURRENT` / `BH_MAX_CONCURRENT_<HARNESS>` | `2` | turns per harness, `0` off |
 
-The DeepSeek Harness boots over ACP (`dsh --profile acp`) and reports its model option as a
-`[route, model]` pair (`["deepseek-official","deepseek-v4-flash"]`). A turn needs
-`DEEPSEEK_API_KEY` in the server's environment; the flat model dropdown cannot render that pair yet,
-so a DeepSeek bot runs on its default model until the picker learns provider routes.
+## API
 
-Every harness gets its own `HOME`/`CODEX_HOME`/`CLAUDE_CONFIG_DIR`/`PI_CODING_AGENT_DIR` under
-`<workRoot>/.homes/<botId>`, with the sign-in files symlinked in — one sign-in serves every bot,
-transcripts stay per bot. `BH_BOT_HOME=shared` reverts to one shared set.
+`GET /api/health`, `GET /api/harnesses`, `GET /api/harnesses/:id/models`,
+`GET|POST /api/bots`, `DELETE /api/bots/:id`, `POST /api/bots/:id/new-chat`,
+`GET /api/bots/:id/rows`, `POST /api/bots/:id/turns` (SSE), `GET /api/bots/:id/approvals`,
+`POST /api/approvals/:id`.
 
-Turns are capped per harness (`BH_MAX_CONCURRENT_<HARNESS>`, default 2, `0` off) so a plan's
-concurrent-session limit shows up as a waiting turn instead of a hang.
+No auth: it binds loopback and is meant for one person on one machine. Do not publish it as-is.
 
-## Approvals
+## Tests
 
-A harness asking to run a command raises a card in the conversation. `BH_HARNESS_PERMISSIONS`
-is `ask` (default), `allow`, or `deny`. An "always" answer is remembered per tool kind in
-`policies`.
-
-## What is not here
-
-Hermes engine loop, MCP tool server, Orgo screens, voice, Composio, teams, RevOpt, Macro,
-data-plane search. Those are the full Bot HQ.
-
-## Layout
-
-```
-server/src/harness.ts   ACP runner, per-bot env, turn slots, approvals
-server/src/agent/loop.ts  approval rows + waiters
-server/src/db.ts        bots, rows, approvals, policies
-server/src/index.ts     Hono API + SSE turn stream + static UI
-web/                    the chat window (no build step)
-```
-
-MIT.
+`npm test` — the six harness options, DeepSeek's ACP command, per-bot home isolation.
