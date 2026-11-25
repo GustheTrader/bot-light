@@ -109,3 +109,21 @@ input, select {
   font: inherit;
 }
 menu { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 0; padding: 0; }
+
+.wide { width: 100%; }
+.setup-body { display: grid; gap: 10px; }
+.setup-body h2 { margin: 0; font-size: 16px; }
+.setup-body p { margin: 0; }
+.provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.provider > div { display: grid; gap: 2px; min-width: 0; }
+.provider code { font-size: 11px; }
+.key-form { display: flex; gap: 6px; }
+.key-form input { width: 132px; padding: 6px 8px; font-size: 12px; }

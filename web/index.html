@@ -10,6 +10,7 @@
     <aside>
       <div class="brand">Bot Light</div>
       <button id="add">New bot</button>
+      <button id="setup-open" class="ghost small wide">Setup</button>
       <ul id="bots"></ul>
       <div id="harnesses" class="small muted"></div>
     </aside>
@@ -35,6 +36,28 @@
           <button type="submit">Create</button>
         </menu>
       </form>
+    </dialog>
+    <dialog id="setup" class="wide">
+      <div class="setup-body">
+        <h2>Set up Bot Light</h2>
+        <p class="small muted">
+          Nothing to install. Click the demo bot first: it answers with canned replies, so you can
+          read the window, make a bot and delete it, with no account anywhere.
+        </p>
+        <button id="demo-start" type="button">Start the demo bot</button>
+        <p id="demo-line" class="small muted"></p>
+        <hr />
+        <p class="small">
+          When you want real answers, paste one key. Keys are stored on this machine, in the data
+          directory shown below, readable only by its owner; they never enter git and never leave
+          this server except in requests to the provider.
+        </p>
+        <div id="providers"></div>
+        <p class="small muted">Storage: SQLite at <code id="data-dir">…</code></p>
+        <menu>
+          <button class="ghost" type="button" onclick="document.getElementById('setup').close()">Close</button>
+        </menu>
+      </div>
     </dialog>
     <script src="/app.js"></script>
   </body>

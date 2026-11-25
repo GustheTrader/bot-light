@@ -18,6 +18,19 @@ function sessionSecret(): string {
   }
 }
 
+/** The browser needs a token to get in; a fresh install has none, so make one rather than expose itself. */
+function accessToken(): string {
+  if (process.env.BL_ACCESS_TOKEN) return process.env.BL_ACCESS_TOKEN;
+  const file = path.join(dataDir, 'token');
+  try {
+    return fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    const made = crypto.randomBytes(18).toString('hex');
+    fs.writeFileSync(file, `${made}\n`, { mode: 0o600 });
+    return made;
+  }
+}
+
 export const env = {
   dataDir,
   dbPath: path.join(dataDir, 'lite.db'),
@@ -29,6 +42,6 @@ export const env = {
   ownerId: process.env.BL_OWNER_ID ?? 'owner',
   /** Empty means no MCP server of our own; bots get the harness's own tools only. */
   mcpBaseUrl: process.env.BL_MCP_BASE_URL ?? '',
-  /** Unset keeps the app loopback-only. Set it before the app is reachable from anywhere else. */
-  accessToken: process.env.BL_ACCESS_TOKEN ?? '',
+  /** Set BL_ACCESS_TOKEN to fix it yourself; otherwise one is generated into <dataDir>/token on first boot. */
+  accessToken: accessToken(),
 };

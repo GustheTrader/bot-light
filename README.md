@@ -4,13 +4,24 @@ The core of Bot HQ without the fleet: **one chat window per bot**, driven by whi
 harness you are signed into. No screens, no VNC, no voice, no teams, no RevOpt, no Composio.
 
 Run: `npm install && npm run build && npm start` (server on `PORT`, default `8811`; data in
-`BL_DATA_DIR`, default `/root/grokbot-lite`). Web UI is served at `/`.
+`BL_DATA_DIR`, default `/root/grokbot-lite`). It prints the URL to open, including the access
+token it generates on first boot; the token lives in `<dataDir>/token` (0600) and gates every
+route except `/api/health`.
+
+Self-contained by design: no `.env`, no external service, no sign-in to look at it. First open
+shows **Setup** — click *Start the demo bot* and the app answers offline with canned replies, so
+the window, the tool lines and the approval cards can be tried before anyone signs in anywhere.
+When the canned answers get old, paste **one** key in the same dialog (OpenRouter or Ollama
+Cloud, also DeepSeek direct, Anthropic, OpenAI). The key lands in `<dataDir>/secrets.json`
+(0600) and on the harness process's environment, so the next turn uses it — no restart. Storage
+is SQLite at `<dataDir>/lite.db`; a Supabase-backed store would be a schema port, not a rewrite,
+and is deliberately not built.
 
 ## What it keeps
 
 | | |
 |---|---|
-| **Harnesses** | Hermes (built in), Codex, Claude Code, Pi, OpenCode, DeepSeek Harness |
+| **Harnesses** | Demo (offline, no key), Codex, Claude Code, Pi, OpenCode, DeepSeek Harness |
 | **Chat** | turns stream to the page as they happen; tool calls show as one line each |
 | **History** | every turn is a row in `lite.db`; a bot keeps its conversation across restarts |
 | **Approvals** | an ACP permission request becomes a card you answer (allow / always / deny) |

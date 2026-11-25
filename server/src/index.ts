@@ -17,6 +17,10 @@ import {
   type HarnessId,
 } from './harness.js';
 import { decideApproval } from './agent/loop.js';
+import { applySecrets, listSecrets, removeSecret, setSecret, readSecrets } from './secrets.js';
+import { demoTurn } from './demo.js';
+
+applySecrets();
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web');
 
@@ -53,15 +57,20 @@ function timingSafeEqual(a: string, b: string): boolean {
 
 app.get('/api/health', (c) => c.json({ ok: true, harnesses: HARNESSES.length, port: env.port }));
 
+const DEMO = {
+  id: 'demo',
+  name: 'Demo (no key)',
+  subscription: 'nothing — canned replies, so the app can be tried before signing in anywhere',
+  installed: true,
+};
+
 app.get('/api/harnesses', (c) =>
-  c.json({
-    harnesses: HARNESSES.map((h) => ({
-      id: h.id,
-      name: h.name,
-      subscription: h.subscription,
-      installed: harnessInstalled(h),
-    })),
-  }),
+  c.json({ harnesses: [DEMO as any, ...HARNESSES].map((h) => ({
+    id: h.id,
+    name: h.name,
+    subscription: h.subscription,
+    installed: h.installed ?? harnessInstalled(h as any),
+  })) }),
 );
 
 app.get('/api/harnesses/:id/models', async (c) => {
@@ -74,6 +83,36 @@ app.get('/api/harnesses/:id/models', async (c) => {
   }
 });
 
+/**
+ * First run. The app is usable before anyone signs in: a demo bot answers offline, and a provider
+ * key can be added from the browser later, when the demo has earned it.
+ */
+app.get('/api/setup', (c) => {
+  const bots = db.prepare('SELECT COUNT(*) AS n FROM bots').get() as { n: number };
+  const keys = listSecrets();
+  const provider = keys.find((k) => k.set) ?? null;
+  return c.json({
+    configured: bots.n > 0 || Boolean(provider),
+    bots: bots.n,
+    providers: keys,
+    storage: 'sqlite',
+    dataDir: env.dataDir,
+    demo: true,
+  });
+});
+
+app.post('/api/keys', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  try {
+    setSecret(String(body.name ?? ''), String(body.value ?? ''));
+  } catch (e) {
+    return c.json({ error: (e as Error).message }, 400);
+  }
+  return c.json({ providers: listSecrets() });
+});
+
+app.delete('/api/keys/:name', (c) => c.json({ removed: removeSecret(c.req.param('name')), providers: listSecrets() }));
+
 app.get('/api/bots', (c) => {
   const bots = db.prepare('SELECT id,name,harness,model,effort,conversation,created_at FROM bots ORDER BY created_at').all();
   return c.json({ bots });
@@ -83,7 +122,8 @@ app.post('/api/bots', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const name = String(body.name ?? '').trim();
   if (!name) return c.json({ error: 'a bot needs a name' }, 400);
-  const harness = isHarnessId(body.harness) ? body.harness : ('claude-code' as HarnessId);
+  const harness =
+    body.harness === 'demo' ? 'demo' : isHarnessId(body.harness) ? body.harness : ('claude-code' as HarnessId);
   const id = `bot_${crypto.randomBytes(6).toString('hex')}`;
   const work = path.join(env.workRoot, id);
   fs.mkdirSync(work, { recursive: true });
@@ -127,7 +167,8 @@ app.post('/api/bots/:id/turns', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const input = String(body.input ?? '').trim();
   if (!input) return c.json({ error: 'say something' }, 400);
-  if (!isHarnessId(bot.harness)) return c.json({ error: `this bot's harness (${bot.harness}) is not available` }, 400);
+  const isDemo = bot.harness === 'demo';
+  if (!isDemo && !isHarnessId(bot.harness)) return c.json({ error: `this bot's harness (${bot.harness}) is not available` }, 400);
 
   const add = (role: string, kind: string, text: string) =>
     Number(
@@ -142,17 +183,19 @@ app.post('/api/bots/:id/turns', async (c) => {
     stream.onAbort(() => abort.abort());
     let said = '';
     try {
-      const turn = harnessTurn({
-        botId: bot.id,
-        harness: bot.harness as HarnessId,
-        screenId: null,
-        conversation: bot.conversation,
-        input,
-        instructions: STANDING,
-        effort: bot.effort ?? undefined,
-        model: bot.model,
-        signal: abort.signal,
-      });
+      const turn = isDemo
+        ? demoTurn({ input, signal: abort.signal })
+        : harnessTurn({
+            botId: bot.id,
+            harness: bot.harness as HarnessId,
+            screenId: null,
+            conversation: bot.conversation,
+            input,
+            instructions: STANDING,
+            effort: bot.effort ?? undefined,
+            model: bot.model,
+            signal: abort.signal,
+          });
       for await (const ev of turn) {
         if (abort.signal.aborted) break;
         const d: any = ev.data;
@@ -206,5 +249,6 @@ app.get('/app.css', file('app.css', 'text/css; charset=utf-8'));
 app.get('/', file('index.html', 'text/html; charset=utf-8'));
 
 serve({ fetch: app.fetch, port: env.port, hostname: '127.0.0.1' }, (info) => {
-  console.log(`[bot-light] http://127.0.0.1:${info.port}  data=${env.dataDir}`);
+  console.log(`[bot-light] open http://127.0.0.1:${info.port}/?token=${env.accessToken}`);
+  console.log(`[bot-light] data=${env.dataDir}`);
 });

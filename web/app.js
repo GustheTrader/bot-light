@@ -56,6 +56,87 @@ function drawBots() {
     : '';
 }
 
+
+// ---- setup: try it offline, then add a key when you have one ----
+
+async function loadSetup() {
+  const s = await api('/api/setup');
+  $('data-dir').textContent = s.dataDir;
+  const box = $('providers');
+  box.innerHTML = '';
+  for (const p of s.providers) {
+    const row = el('div', 'provider');
+    const left = el('div');
+    left.append(el('strong', '', p.label));
+    left.append(el('span', 'small muted', p.set ? `saved · ${p.masked}` : p.hint));
+    row.append(left);
+    if (p.set) {
+      const rm = el('button', 'ghost small', 'Remove');
+      rm.onclick = async () => {
+        await api(`/api/keys/${p.name}`, { method: 'DELETE' });
+        await loadSetup();
+        await refreshHarnesses();
+      };
+      row.append(rm);
+    } else {
+      const form = el('form', 'key-form');
+      const input = el('input');
+      input.type = 'password';
+      input.placeholder = `${p.name}`;
+      input.autocomplete = 'off';
+      const save = el('button', 'small', 'Save');
+      form.append(input, save);
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (!input.value.trim()) return;
+        try {
+          await api('/api/keys', { method: 'POST', body: JSON.stringify({ name: p.name, value: input.value.trim() }) });
+          await loadSetup();
+          await refreshHarnesses();
+        } catch (err) {
+          input.value = '';
+          input.placeholder = err.message;
+        }
+      };
+      row.append(form);
+    }
+    box.append(row);
+  }
+  const any = s.providers.some((p) => p.set);
+  $('demo-line').textContent = any
+    ? 'A key is saved. The demo bot keeps working, and so do harnesses that use it.'
+    : 'No key saved yet: that is fine for a look around.';
+  return s;
+}
+
+function openSetup() {
+  $('setup').showModal();
+  loadSetup().catch(() => {});
+}
+
+$('setup-open').onclick = openSetup;
+
+$('demo-start').onclick = async () => {
+  $('demo-start').disabled = true;
+  try {
+    const bot = (
+      await api('/api/bots', { method: 'POST', body: JSON.stringify({ name: 'Demo', harness: 'demo' }) })
+    ).bot;
+    $('setup').close();
+    await loadBots();
+    open(bot);
+  } catch (e) {
+    $('demo-line').textContent = e.message;
+  } finally {
+    $('demo-start').disabled = false;
+  }
+};
+
+async function refreshHarnesses() {
+  harnesses = (await api('/api/harnesses')).harnesses;
+  drawBots();
+}
+
 async function loadBots() {
   bots = (await api('/api/bots')).bots;
   drawBots();
@@ -185,6 +266,7 @@ $('add').onclick = async () => {
 $('harness-select').onchange = async () => {
   const id = $('harness-select').value;
   $('model-select').innerHTML = '<option value="">Harness default</option>';
+  if (id === 'demo') return;
   try {
     const { models } = await api(`/api/harnesses/${id}/models`);
     $('model-select').innerHTML =
@@ -213,5 +295,7 @@ $('make-form').onsubmit = async (e) => {
 (async () => {
   harnesses = (await api('/api/harnesses')).harnesses;
   await loadBots();
-  if (bots.length) open(bots[0]);
+  if (bots.length) return open(bots[0]);
+  const s = await api('/api/setup').catch(() => null);
+  if (!s || !s.configured) openSetup();
 })();
