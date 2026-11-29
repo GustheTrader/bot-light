@@ -120,10 +120,20 @@ status | redrive --all-dead | alerts` manages dead callbacks.
 ## Harness adapters
 
 `codex-acp`, `claude-agent-acp` and `pi-acp` ship as npm dependencies (Bot HQ's pins) and run under
-this Node, so `npm install` is the whole install. Each still uses the machine's sign-in: `codex login`
-for Codex. For Claude Code on Windows, run `claude setup-token` and paste the token in Setup as
-**Claude plan token** (the sign-in file there holds no usable token). On Windows, if `codex.exe`'s path
-would pass 260 characters, the Codex on PATH is used instead (`CODEX_PATH` overrides).
+this Node, so `npm install` is the whole install.
+
+**Sign-in, per bot: subscription (OAuth) or API key.** Codex and Claude Code bots have a Sign-in
+switch in the Engine card. *Plan* uses a ChatGPT or Claude subscription: sign in from the browser
+(Codex: ChatGPT device code; Claude: approve and paste the code, Bot HQ's flow), saved in the bot's
+own config folder, or use the machine's `codex login` / a `claude setup-token` token saved in Setup.
+*API key* uses `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` from Setup. A bot gets only the credential for
+its mode (`bots.auth`), so a key never overrides a plan. Before a login is written for a bot, its
+link to your own `~/.codex/auth.json` or `~/.claude/.credentials.json` is replaced by its own file,
+so yours are never overwritten. Routes: `GET|POST /api/bots/:id/auth`, `POST /api/bots/:id/login`,
+`POST /api/bots/:id/login/finish`, `DELETE /api/bots/:id/login`.
+
+On Windows, if `codex.exe`'s path would pass 260 characters, the Codex on PATH is used instead
+(`CODEX_PATH` overrides).
 
 ## API
 

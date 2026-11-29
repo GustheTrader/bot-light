@@ -24,6 +24,7 @@ import { startGrokBridge } from './routes-grok.js';
 import { interruptOpenJobs, recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { queueCallback } from './grok-db.js';
 import { startGrokCallbacks } from './grok-notify.js';
+import { authApi, cancelLogin } from './auth.js';
 import { profileApi, isPortrait, markProfileChanged, startRoutines } from './profile.js';
 
 applySecrets();
@@ -117,7 +118,7 @@ app.post('/api/keys', async (c) => {
 app.delete('/api/keys/:name', (c) => c.json({ removed: removeSecret(c.req.param('name')), providers: listSecrets() }));
 
 app.get('/api/bots', (c) => {
-  const bots = db.prepare('SELECT id,name,label,avatar,workspace,harness,model,effort,conversation,created_at FROM bots ORDER BY created_at').all();
+  const bots = db.prepare('SELECT id,name,label,avatar,workspace,auth,harness,model,effort,conversation,created_at FROM bots ORDER BY created_at').all();
   return c.json({ bots });
 });
 
@@ -141,6 +142,7 @@ app.delete('/api/bots/:id', (c) => {
   const bot = botRow(c.req.param('id'));
   if (!bot) return c.json({ error: 'no such bot' }, 404);
   interruptOpenJobs(bot.id, 'bot removed in Bot Light');
+  cancelLogin(bot.id);
   stopHarness(bot.id);
   db.prepare('DELETE FROM bots WHERE id=?').run(bot.id);
   return c.json({ ok: true });
@@ -267,6 +269,7 @@ app.post('/api/approvals/:id', async (c) => {
  * on the allowlist, and its recent bridge jobs. Never shows the key or callback bodies.
  */
 app.route('/api', profileApi);
+app.route('/api', authApi);
 
 app.get('/api/bridge', (c) => {
   const botId = c.req.query('bot') ?? '';

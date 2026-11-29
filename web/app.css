@@ -242,3 +242,13 @@ dialog.settings { overflow: hidden; }
 .bs-form label, .bs-field { align-content: start; }
 body { overflow: hidden; }
 main, aside { min-height: 0; }
+
+/* ---- sign-in ---- */
+.eng-auth { display: grid; gap: 8px; }
+.eng-auth:empty { display: none; }
+.eng-auth .segmented span { padding: 4px 9px; font-size: 11.5px; }
+.signin { display: grid; gap: 8px; padding: 9px 10px; border: 1px dashed var(--line); border-radius: 10px; }
+.signin a { color: var(--accent); }
+.signin .bs-inline input { min-width: 0; padding: 6px 8px; font-size: 12px; border-radius: 8px; border: 1px solid var(--line); background: #12141a; color: var(--fg); }
+.device-code { font: 600 18px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 2px; color: var(--accent); }
+.provider-group { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 6px; }

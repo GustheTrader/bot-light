@@ -4,12 +4,12 @@ import { env } from './env.js';
 
 /** The only keys the browser may write. Anything else is a typo, not a provider. */
 export const PROVIDERS = [
-  { name: 'OPENROUTER_API_KEY', label: 'OpenRouter', hint: 'one key, every model: DeepSeek, Kimi, Claude, Qwen' },
-  { name: 'OLLAMA_API_KEY', label: 'Ollama Cloud', hint: 'ollama.com key; hosts gpt-oss, deepseek, kimi, glm' },
-  { name: 'DEEPSEEK_API_KEY', label: 'DeepSeek direct', hint: 'platform.deepseek.com key' },
-  { name: 'CLAUDE_CODE_OAUTH_TOKEN', label: 'Claude plan token', hint: 'run `claude setup-token` and paste it: Claude Code on your Pro/Max plan' },
-  { name: 'ANTHROPIC_API_KEY', label: 'Anthropic', hint: 'if you would rather pay per token than use a Claude plan' },
-  { name: 'OPENAI_API_KEY', label: 'OpenAI', hint: 'if you would rather pay per token than use a Codex plan' },
+  { name: 'OPENROUTER_API_KEY', kind: 'api', label: 'OpenRouter', hint: 'one key, every model: DeepSeek, Kimi, Claude, Qwen' },
+  { name: 'OLLAMA_API_KEY', kind: 'api', label: 'Ollama Cloud', hint: 'ollama.com key; hosts gpt-oss, deepseek, kimi, glm' },
+  { name: 'DEEPSEEK_API_KEY', kind: 'api', label: 'DeepSeek direct', hint: 'platform.deepseek.com key' },
+  { name: 'CLAUDE_CODE_OAUTH_TOKEN', kind: 'subscription', label: 'Claude plan token', hint: 'for every Claude Code bot: run `claude setup-token` and paste it (or sign in per bot from its Engine card)' },
+  { name: 'ANTHROPIC_API_KEY', kind: 'api', label: 'Anthropic', hint: 'Claude Code bots set to API key; pay per token' },
+  { name: 'OPENAI_API_KEY', kind: 'api', label: 'OpenAI', hint: 'Codex bots set to API key; pay per token' },
 ] as const;
 
 export type ProviderName = (typeof PROVIDERS)[number]['name'];
@@ -68,6 +68,6 @@ export function listSecrets() {
   const all = readSecrets();
   return PROVIDERS.map((p) => {
     const v = all[p.name];
-    return { name: p.name, label: p.label, hint: p.hint, set: Boolean(v), last4: v ? v.slice(-4) : '' };
+    return { name: p.name, kind: p.kind, label: p.label, hint: p.hint, set: Boolean(v), last4: v ? v.slice(-4) : '', masked: v ? `…${v.slice(-4)}` : '' };
   });
 }

@@ -15,8 +15,8 @@ Optional, only for the harnesses you want to use:
 
 | Harness | You need | Sign in once with |
 |---|---|---|
-| Codex | ChatGPT Plus/Pro + the Codex CLI | `codex login` |
-| Claude Code | Claude Pro/Max + the Claude Code CLI | `claude setup-token` (see §4) |
+| Codex | ChatGPT Plus/Pro + the Codex CLI | `codex login`, or from the browser (see §4) |
+| Claude Code | Claude Pro/Max + the Claude Code CLI | from the browser (see §4) |
 | Pi | the Pi CLI | its own sign-in |
 | DeepSeek Harness, OpenCode | `dsh` / `opencode` on your PATH | their own |
 
@@ -92,31 +92,46 @@ The right panel has **Engine** (the open bot's harness and model) and **New bot*
 pick a model, and press **Test** to check it can reach the harness. The footer on the left shows
 which harnesses this computer has.
 
-### Codex (ChatGPT plan)
+### Two ways to sign in: subscription (OAuth) or API key
 
-```powershell
-codex login
-```
+Codex and Claude Code bots each have a **Sign-in** switch in the Engine card:
 
-Then make a bot with harness **Codex**. Its model list comes from your plan.
+| | **Plan (subscription, OAuth)** | **API key** |
+|---|---|---|
+| Codex | your ChatGPT Plus/Pro plan | an OpenAI key, pay per token |
+| Claude Code | your Claude Pro/Max plan | an Anthropic key, pay per token |
 
-### Claude Code (Claude plan)
+You pick per bot, so one bot can use your plan while another uses a key. A bot only ever gets the
+credential for the mode it's set to, so a saved API key never silently takes over from your plan.
+Switching takes effect on the bot's next message.
 
-On Windows, Claude Code keeps its login where the adapter can't read it, so give Bot Light a
-token instead (this works on macOS and Linux too):
+### Plan sign-in from the browser
+
+With **Plan** selected, the Engine card shows the sign-in state and a button:
+
+- **Codex → Sign in with ChatGPT…** shows a code and a link. Open the link, enter the code, approve.
+  The card updates by itself when you're done. If you already ran `codex login` on this computer,
+  Codex bots are signed in already.
+- **Claude Code → Sign in with Claude…** shows a link. Open it, approve, then paste the code Claude
+  shows (including the `#` in the middle) and press **Finish**.
+
+Each sign-in is saved in that bot's own folder, never over your own `~/.codex` or `~/.claude`
+login. The Codex and Claude Code CLIs need to be installed for these buttons to work.
+
+**One token for every Claude Code bot (instead of signing in each bot):** run
 
 ```powershell
 claude setup-token
 ```
 
-Copy the token it prints, then in Bot Light open **Setup → Claude plan token → paste → Save**.
-The next turn uses it, with no restart.
+and paste the token in **Setup → Subscription (OAuth) → Claude plan token**.
 
-### Pay-per-token keys instead
+### API keys
 
-**Setup** also takes an OpenRouter, Ollama Cloud, DeepSeek, Anthropic or OpenAI key. Keys are
-stored in `<data folder>/secrets.json`, never in git, and the panel only ever shows the last four
-characters.
+Switch the bot to **API key**, then add the key in **Setup → API keys**: **OpenAI** for Codex,
+**Anthropic** for Claude Code. Setup also takes OpenRouter, Ollama Cloud and DeepSeek keys for the
+other harnesses. Keys are stored in `<data folder>/secrets.json`, never in git, and the panel only
+ever shows the last four characters.
 
 ---
 
@@ -224,7 +239,8 @@ beyond your computer.
 | "Bot Light is locked" | opened without the token | use the `?token=…` link from the start-up line |
 | `EADDRINUSE` on start | an old Bot Light is still running | close it, or on Windows `Get-NetTCPConnection -LocalPort 8811` → `Stop-Process -Id <pid>` |
 | Codex: `spawn … codex.exe ENOENT` | install path is too long, and no Codex on PATH | install the Codex CLI, set `CODEX_PATH`, or clone to a shorter path |
-| Claude Code: `Authentication required` | no usable token | `claude setup-token` → **Setup → Claude plan token** |
+| Claude Code: `Authentication required` | not signed in | Engine → **Sign in with Claude…**, or `claude setup-token` → **Setup → Claude plan token**, or switch to **API key** |
+| `This bot signs in with an API key, but no OpenAI key is saved` | bot set to API key, no key | add the key in **Setup → API keys**, or switch the bot back to **Plan** |
 | Harness shows "(not installed)" | its program isn't on this computer | install it, or pick another harness |
 | `grok bridge configuration refused` | unsafe bridge settings | the message names the variable; the bridge must use its own port on `127.0.0.1` |
 | Grok job answers 403 `bot not allowed` | bot not in `GROK_INTEGRATION_BOT_IDS` | add its id and restart |

@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS policies (
   const want: [string, string][] = [
     ['label', 'TEXT'], ['about', 'TEXT'], ['instructions', 'TEXT'], ['avatar', 'TEXT'],
     ['workspace', "TEXT NOT NULL DEFAULT 'General'"],
+    // How Codex / Claude Code sign in: 'subscription' (ChatGPT or Claude plan, OAuth) or 'api' (a pay-per-token key).
+    ['auth', "TEXT NOT NULL DEFAULT 'subscription'"],
   ];
   for (const [name, type] of want) if (!cols.has(name)) db.exec(`ALTER TABLE bots ADD COLUMN ${name} ${type}`);
 }
@@ -133,6 +135,7 @@ export interface BotRow {
   instructions: string | null;
   avatar: string | null;
   workspace: string;
+  auth: 'subscription' | 'api';
 }
 
 export function botRow(id: string): BotRow | undefined {

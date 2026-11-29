@@ -86,7 +86,13 @@ async function loadSetup() {
   $('data-dir').textContent = s.dataDir;
   const box = $('providers');
   box.innerHTML = '';
-  for (const p of s.providers) {
+  let group = '';
+  const sorted = [...s.providers].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'subscription' ? -1 : 1));
+  for (const p of sorted) {
+    if (p.kind !== group) {
+      group = p.kind;
+      box.append(el('div', 'provider-group', group === 'subscription' ? 'Subscription (OAuth) · use a plan you already pay for' : 'API keys · pay per token'));
+    }
     const row = el('div', 'provider');
     const left = el('div');
     left.append(el('strong', '', p.label));
@@ -338,12 +344,14 @@ async function drawEngine() {
     <div class="conn small muted" id="eng-sub"></div>
     <div class="setting"><span>Model</span><select id="eng-model"></select></div>
     <div class="conn small muted" id="eng-conn"></div>
+    <div id="eng-auth" class="eng-auth"></div>
     <div class="actions"><button type="button" class="ghost small" id="eng-test">Test</button><span class="small muted" id="eng-note"></span></div>
     <div class="status small" id="eng-status"></div>`;
   const def = harnessDef(bot.harness);
   $('eng-sub').textContent = def ? `Runs on: ${def.subscription}` : `Unknown harness ${bot.harness}`;
   const ok = bot.harness === 'demo' || def?.installed;
   $('eng-status').innerHTML = `<span class="dot ${ok ? 'ok' : 'bad'}"></span>${esc(def?.name ?? bot.harness)} · ${esc(bot.id)} · ${ok ? 'ready' : 'not installed'}`;
+  drawAuth(); // first: sign-in is what to fix when the model list will not load
   const line = await fillModels($('eng-model'), bot.harness, bot.model);
   if (current?.id !== bot.id) return;
   $('eng-conn').textContent = line;
@@ -795,6 +803,109 @@ function drawRoutines(pane) {
     }
   };
   pane.append(form);
+}
+
+// ---- sign-in: subscription (OAuth) or API key, per bot (Codex and Claude Code) ----
+
+async function drawAuth() {
+  const box = $('eng-auth');
+  if (!box || !current) return;
+  const bot = current;
+  let s;
+  try {
+    s = await api(`/api/bots/${bot.id}/auth`);
+  } catch {
+    box.innerHTML = '';
+    return;
+  }
+  if (current?.id !== bot.id || !$('eng-auth')) return;
+  if (!s.supported) {
+    box.innerHTML = '';
+    return;
+  }
+  const isClaude = bot.harness === 'claude-code';
+  const plan = isClaude ? 'Claude' : 'ChatGPT';
+  const now = s.mode === 'api' ? s.api : s.subscription;
+  box.innerHTML = `
+    <div class="setting"><span>Sign-in</span>
+      <div class="segmented" role="radiogroup" aria-label="Sign-in">
+        <label><input type="radio" name="eng-mode" value="subscription"${s.mode === 'subscription' ? ' checked' : ''} /><span>${plan} plan</span></label>
+        <label><input type="radio" name="eng-mode" value="api"${s.mode === 'api' ? ' checked' : ''} /><span>API key</span></label>
+      </div>
+    </div>
+    <div class="status small"><span class="dot ${now.ok ? 'ok' : 'bad'}"></span>${esc(now.how)}</div>
+    <div id="eng-auth-act"></div>`;
+  for (const r of box.querySelectorAll('input[name=eng-mode]')) {
+    r.onchange = async () => {
+      await api(`/api/bots/${bot.id}/auth`, { method: 'POST', body: JSON.stringify({ mode: r.value }) });
+      current = { ...current, auth: r.value };
+      drawAuth();
+    };
+  }
+  const act = $('eng-auth-act');
+  if (s.mode === 'api') {
+    if (!s.api.ok) act.append(button('ghost small', `Add ${isClaude ? 'Anthropic' : 'OpenAI'} key in Setup`, openSetup));
+    return;
+  }
+  // Subscription: a sign-in already under way (Codex polls), or the button to start one.
+  if (s.login?.kind === 'codex' && s.login.state === 'waiting') return showCodexCode(act, s.login, bot);
+  act.append(button('ghost small', s.subscription.ok ? `Sign in again with ${plan}…` : `Sign in with ${plan}…`, () => startLogin(act, bot)));
+}
+
+async function startLogin(act, bot) {
+  act.innerHTML = '<span class="small muted">Starting sign-in…</span>';
+  try {
+    const r = await api(`/api/bots/${bot.id}/login`, { method: 'POST' });
+    if (r.kind === 'claude') showClaudeCode(act, r.url, bot);
+    else showCodexCode(act, r, bot);
+  } catch (e) {
+    act.innerHTML = '';
+    act.append(el('div', 'small muted', e.message), button('ghost small', 'Try again', () => startLogin(act, bot)));
+  }
+}
+
+function showClaudeCode(act, url, bot) {
+  act.innerHTML = `
+    <div class="signin">
+      <span class="small">1. <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open Claude and approve</a>.
+      2. Paste the whole code it shows, including the # in the middle.</span>
+      <form class="bs-inline" id="claude-code-form"><input id="claude-code" placeholder="Code from Claude" autocomplete="off" spellcheck="false" /><button class="small" type="submit">Finish</button></form>
+      <div class="row"><button type="button" class="ghost small" id="claude-cancel">Cancel</button><span class="small muted" id="claude-note"></span></div>
+    </div>`;
+  $('claude-cancel').onclick = async () => { await api(`/api/bots/${bot.id}/login`, { method: 'DELETE' }); drawAuth(); };
+  $('claude-code-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const code = $('claude-code').value.trim();
+    if (!code) return;
+    $('claude-note').textContent = 'Finishing…';
+    try {
+      await api(`/api/bots/${bot.id}/login/finish`, { method: 'POST', body: JSON.stringify({ code }) });
+      drawAuth();
+    } catch (err) {
+      $('claude-note').textContent = err.message;
+    }
+  };
+}
+
+let codexPoll = null;
+function showCodexCode(act, r, bot) {
+  act.innerHTML = `
+    <div class="signin">
+      <span class="small">1. <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open ChatGPT's sign-in page</a>.
+      2. Enter this code:</span>
+      <code class="device-code">${esc(r.code)}</code>
+      <div class="row"><button type="button" class="ghost small" id="codex-cancel">Cancel</button><span class="small muted">Waiting for you to approve…</span></div>
+    </div>`;
+  $('codex-cancel').onclick = async () => { clearInterval(codexPoll); await api(`/api/bots/${bot.id}/login`, { method: 'DELETE' }); drawAuth(); };
+  clearInterval(codexPoll);
+  codexPoll = setInterval(async () => {
+    if (current?.id !== bot.id) return clearInterval(codexPoll);
+    const s = await api(`/api/bots/${bot.id}/auth`).catch(() => null);
+    if (!s?.login || s.login.state !== 'waiting') {
+      clearInterval(codexPoll);
+      drawAuth();
+    }
+  }, 2500);
 }
 
 (async () => {

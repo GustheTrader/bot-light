@@ -332,6 +332,65 @@ function codexPath(): string | null {
   return codexPathMemo;
 }
 
+// ---- sign-in mode: subscription (OAuth) or API key, per bot ----
+
+export type AuthMode = 'subscription' | 'api';
+export function botAuthMode(botId?: string): AuthMode {
+  if (!botId || botId === '_models') return 'subscription';
+  const row = db.prepare('SELECT auth FROM bots WHERE id=?').get(botId) as { auth?: string } | undefined;
+  return row?.auth === 'api' ? 'api' : 'subscription';
+}
+
+/** The shared sign-in files a bot links to (yours, in your home folder). */
+export const SHARED_AUTH = {
+  codex: () => path.join(SHARED_CONFIG.codex, 'auth.json'),
+  claude: () => path.join(SHARED_CONFIG.claude, '.credentials.json'),
+};
+
+/** Whether two paths are the same file on disk (a hard link or symlink to it). */
+function sameFile(a: string, b: string): boolean {
+  try {
+    const x = fs.statSync(a);
+    const y = fs.statSync(b);
+    return x.ino === y.ino && x.dev === y.dev && x.ino !== 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Give a bot its own copy of a sign-in file before anything writes a login into it. Bots link to
+ * your own files (one sign-in serves them all); a per-bot login or an API-key login written through
+ * that link would overwrite yours.
+ */
+export function detachShared(botFile: string, shared: string) {
+  if (sameFile(botFile, shared) || isLink(botFile)) fs.rmSync(botFile, { force: true });
+}
+const isLink = (p: string) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
+
+/**
+ * Before a harness starts: put the bot's Codex sign-in file in the state its mode needs.
+ * Subscription: a bot-local API-key login is removed, so the shared ChatGPT login links back in.
+ * API key: the link to your ChatGPT login is removed, so the key login lands in the bot's own file.
+ */
+function prepareAuthFiles(botId: string, harness: HarnessId) {
+  if (harness !== 'codex' || botId === '_models') return;
+  const dirs = botEnvDirs(botId);
+  if (!dirs.CODEX_HOME) return;
+  const file = path.join(dirs.CODEX_HOME, 'auth.json');
+  if (botAuthMode(botId) === 'api') {
+    detachShared(file, SHARED_AUTH.codex());
+  } else if (!sameFile(file, SHARED_AUTH.codex())) {
+    try {
+      const own = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (own?.OPENAI_API_KEY && !own?.tokens) {
+        fs.rmSync(file, { force: true });
+        botEnvDirs(botId); // links the shared ChatGPT login back in
+      }
+    } catch { /* no file of its own */ }
+  }
+}
+
 function harnessEnv(screenId: string | null, harness?: HarnessId, botId?: string): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const k of PASS_ENV) if (process.env[k] !== undefined) out[k] = process.env[k];
@@ -341,6 +400,17 @@ function harnessEnv(screenId: string | null, harness?: HarnessId, botId?: string
   if (harness === 'codex') {
     const codex = codexPath();
     if (codex) out.CODEX_PATH = codex;
+  }
+  // Only the credential for the bot's sign-in mode reaches the harness, so a saved API key never
+  // silently takes over from a plan (Claude Code prefers ANTHROPIC_API_KEY when both are set).
+  const mode = botAuthMode(botId);
+  if (harness === 'claude-code') {
+    if (mode === 'api') delete out.CLAUDE_CODE_OAUTH_TOKEN;
+    else delete out.ANTHROPIC_API_KEY;
+  }
+  if (harness === 'codex') {
+    if (mode === 'api') out.CODEX_API_KEY = process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY;
+    else { delete out.OPENAI_API_KEY; delete out.CODEX_API_KEY; }
   }
   // Its windows and browser land on the bot's own screen.
   return { ...out, ...(botId ? botEnvDirs(botId) : {}), DISPLAY: undefined, NO_COLOR: '1' };
@@ -437,9 +507,15 @@ async function agentFor(key: string, botId: string, harness: HarnessDef, screenI
   const have = agents.get(key);
   if (have && !have.dead && have.harness === harness.id) return have;
   if (have) stopHarness(key);
+  prepareAuthFiles(botId, harness.id);
   const a = startAgent(key, botId, harness, screenId);
   agents.set(key, a);
   await call(a, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+  // Codex signs in with an API key only when asked to; a subscription bot uses the ChatGPT login.
+  if (harness.id === 'codex' && botAuthMode(botId) === 'api') {
+    if (!process.env.CODEX_API_KEY && !process.env.OPENAI_API_KEY) throw new Error('This bot signs in with an API key, but no OpenAI key is saved. Add one in Setup.');
+    await call(a, 'authenticate', { methodId: 'api-key' });
+  }
   return a;
 }
 
