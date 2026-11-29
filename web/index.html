@@ -11,11 +11,12 @@
       <div class="brand">Bot Light</div>
       <button id="add">New bot</button>
       <button id="setup-open" class="ghost small wide">Setup</button>
+      <div class="ws-row"><select id="ws-filter" aria-label="Workspace"></select></div>
       <ul id="bots"></ul>
       <div id="harnesses" class="small muted"></div>
     </aside>
     <main>
-      <header><h2 id="head">Pick a bot</h2></header>
+      <header><img id="head-avatar" class="avatar sm" alt="" hidden /><h2 id="head">Pick a bot</h2><button type="button" class="ghost small" id="open-settings" hidden>Settings</button></header>
       <div id="log">
         <p class="muted">One server, one owner, one bot per conversation. Bots run your own subscription harnesses.</p>
       </div>
@@ -48,6 +49,22 @@
       </section>
     </aside>
 
+    <dialog id="bot-settings" class="settings">
+      <div class="settings-head">
+        <img id="bs-head-avatar" class="avatar sm" alt="" />
+        <strong id="bs-head-name"></strong>
+        <button type="button" class="ghost small icon" id="bs-close" aria-label="Close">×</button>
+      </div>
+      <div class="settings-body">
+        <nav class="settings-nav" id="bs-nav" aria-label="Bot settings sections">
+          <button type="button" data-tab="general">General</button>
+          <button type="button" data-tab="skills">Skills <span class="count" id="bs-count-skills"></span></button>
+          <button type="button" data-tab="memories">Memories <span class="count" id="bs-count-memories"></span></button>
+          <button type="button" data-tab="routines">Routines <span class="count" id="bs-count-routines"></span></button>
+        </nav>
+        <div class="settings-pane" id="bs-pane"></div>
+      </div>
+    </dialog>
     <dialog id="setup" class="wide">
       <div class="setup-body">
         <h2>Set up Bot Light</h2>

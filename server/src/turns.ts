@@ -1,6 +1,7 @@
 import { db, now, botRow, type BotRow } from './db.js';
 import { harnessTurn, isHarnessId, type HarnessId } from './harness.js';
 import { demoTurn } from './demo.js';
+import { profileText, takeProfileChange } from './profile.js';
 
 /**
  * One turn on a bot's harness, shared by the chat route and the Grok bridge. Every caller goes
@@ -51,19 +52,31 @@ export async function runTurn(
   if (!bot) throw new Error('no such bot');
   const isDemo = bot.harness === 'demo';
   if (!isDemo && !isHarnessId(bot.harness)) throw new Error(`this bot's harness (${bot.harness}) is not available`);
+  const profile = profileText(bot);
+  // Settings edited mid-conversation reach the harness on the next turn (see profile.ts).
+  const prompt = takeProfileChange(bot.id)
+    ? `[Your settings were just updated. From now on:]
+${profile}
+
+---
+
+${input}`
+    : input;
   let said = '';
   let steps = 0;
   let lastStep: string | null = null;
   try {
     const turn = isDemo
-      ? demoTurn({ input, signal: opts.signal })
+      ? demoTurn({ input: prompt, signal: opts.signal })
       : harnessTurn({
           botId: bot.id,
           harness: bot.harness as HarnessId,
           screenId: null,
           conversation: bot.conversation,
-          input,
-          instructions: STANDING,
+          input: prompt,
+          instructions: `${STANDING}
+
+${profile}`,
           effort: bot.effort ?? undefined,
           model: bot.model,
           signal: opts.signal,

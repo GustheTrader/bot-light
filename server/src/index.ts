@@ -24,6 +24,7 @@ import { startGrokBridge } from './routes-grok.js';
 import { interruptOpenJobs, recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { queueCallback } from './grok-db.js';
 import { startGrokCallbacks } from './grok-notify.js';
+import { profileApi, isPortrait, markProfileChanged, startRoutines } from './profile.js';
 
 applySecrets();
 
@@ -116,7 +117,7 @@ app.post('/api/keys', async (c) => {
 app.delete('/api/keys/:name', (c) => c.json({ removed: removeSecret(c.req.param('name')), providers: listSecrets() }));
 
 app.get('/api/bots', (c) => {
-  const bots = db.prepare('SELECT id,name,harness,model,effort,conversation,created_at FROM bots ORDER BY created_at').all();
+  const bots = db.prepare('SELECT id,name,label,avatar,workspace,harness,model,effort,conversation,created_at FROM bots ORDER BY created_at').all();
   return c.json({ bots });
 });
 
@@ -164,9 +165,39 @@ app.patch('/api/bots/:id', async (c) => {
     conversation = crypto.randomUUID();
   }
   if (body.model !== undefined) model = body.model ? String(body.model) : null;
-  if (conversation !== bot.conversation) interruptOpenJobs(bot.id, 'harness changed in Bot Light');
-  stopHarness(bot.id);
-  db.prepare('UPDATE bots SET harness=?, model=?, conversation=? WHERE id=?').run(harness, model, conversation, bot.id);
+
+  // Profile and look (the settings window). These never restart the harness.
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const profile: Record<string, string | null> = {};
+  if (body.name !== undefined) {
+    const name = text(body.name, 60);
+    if (!name) return c.json({ error: 'a bot needs a name' }, 400);
+    profile.name = name;
+  }
+  if (body.label !== undefined) profile.label = text(body.label, 40) || null;
+  if (body.about !== undefined) profile.about = text(body.about, 1000) || null;
+  if (body.instructions !== undefined) profile.instructions = text(body.instructions, 8000) || null;
+  if (body.workspace !== undefined) profile.workspace = text(body.workspace, 40) || 'General';
+  if (body.avatar !== undefined) {
+    if (body.avatar !== null && !isPortrait(body.avatar)) return c.json({ error: 'unknown portrait' }, 400);
+    profile.avatar = body.avatar;
+  }
+  if (body.effort !== undefined) {
+    if (body.effort !== null && !['low', 'medium', 'high'].includes(body.effort)) return c.json({ error: 'effort is low, medium or high' }, 400);
+    profile.effort = body.effort;
+  }
+  const keys = Object.keys(profile);
+  if (keys.length) {
+    db.prepare(`UPDATE bots SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`).run(...keys.map((k) => profile[k]), bot.id);
+    if (keys.some((k) => ['name', 'label', 'about', 'instructions', 'workspace'].includes(k))) markProfileChanged(bot.id);
+  }
+
+  const engineChanged = harness !== bot.harness || model !== bot.model;
+  if (engineChanged) {
+    if (conversation !== bot.conversation) interruptOpenJobs(bot.id, 'harness changed in Bot Light');
+    stopHarness(bot.id);
+    db.prepare('UPDATE bots SET harness=?, model=?, conversation=? WHERE id=?').run(harness, model, conversation, bot.id);
+  }
   return c.json({ bot: botRow(bot.id) });
 });
 
@@ -235,6 +266,8 @@ app.post('/api/approvals/:id', async (c) => {
  * Bridge status for the side panel: is the listener on, can callbacks reach Grok Bot, is this bot
  * on the allowlist, and its recent bridge jobs. Never shows the key or callback bodies.
  */
+app.route('/api', profileApi);
+
 app.get('/api/bridge', (c) => {
   const botId = c.req.query('bot') ?? '';
   const allowed = (process.env.GROK_INTEGRATION_BOT_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -274,6 +307,13 @@ const file = (name: string, type: string) => (c: any) =>
 app.get('/app.js', file('app.js', 'text/javascript; charset=utf-8'));
 app.get('/app.css', file('app.css', 'text/css; charset=utf-8'));
 app.get('/', file('index.html', 'text/html; charset=utf-8'));
+app.get('/portraits/:file', (c) => {
+  const name = c.req.param('file');
+  if (!/^\d{1,2}\.webp$/.test(name)) return c.json({ error: 'not found' }, 404);
+  const p = path.join(WEB, 'portraits', name);
+  if (!fs.existsSync(p)) return c.json({ error: 'not found' }, 404);
+  return c.body(fs.readFileSync(p), 200, { 'content-type': 'image/webp', 'cache-control': 'public, max-age=86400' });
+});
 
 serve({ fetch: app.fetch, port: env.port, hostname: '127.0.0.1' }, (info) => {
   console.log(`[bot-light] open http://127.0.0.1:${info.port}/?token=${env.accessToken}`);
@@ -281,6 +321,12 @@ serve({ fetch: app.fetch, port: env.port, hostname: '127.0.0.1' }, (info) => {
 });
 
 recoverGrokJobs();
+startRoutines(async (botId, text) => {
+  const bot = botRow(botId);
+  if (!bot) return;
+  addRow(bot, 'user', 'message', text);
+  await inBotQueue(botId, () => runTurn(botId, text, { signal: new AbortController().signal }));
+});
 startGrokSweep();
 startGrokCallbacks();
 startGrokBridge();

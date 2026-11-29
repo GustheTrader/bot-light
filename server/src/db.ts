@@ -76,6 +76,48 @@ CREATE TABLE IF NOT EXISTS policies (
 );
 `);
 
+/** Profile, look and workspace, added after the first release: add the columns to an existing lite.db. */
+{
+  const cols = new Set((db.prepare('PRAGMA table_info(bots)').all() as any[]).map((c) => c.name));
+  const want: [string, string][] = [
+    ['label', 'TEXT'], ['about', 'TEXT'], ['instructions', 'TEXT'], ['avatar', 'TEXT'],
+    ['workspace', "TEXT NOT NULL DEFAULT 'General'"],
+  ];
+  for (const [name, type] of want) if (!cols.has(name)) db.exec(`ALTER TABLE bots ADD COLUMN ${name} ${type}`);
+}
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memories (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+-- kind 'every': run every every_minutes. kind 'daily': run at at_time (HH:MM, server local time).
+CREATE TABLE IF NOT EXISTS routines (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  every_minutes INTEGER,
+  at_time TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_run_at INTEGER,
+  last_run_at INTEGER,
+  last_status TEXT,
+  created_at TEXT NOT NULL
+);
+`);
+
 export interface BotRow {
   id: string;
   user_id: string;
@@ -86,6 +128,11 @@ export interface BotRow {
   conversation: string;
   work_dir: string;
   created_at: string;
+  label: string | null;
+  about: string | null;
+  instructions: string | null;
+  avatar: string | null;
+  workspace: string;
 }
 
 export function botRow(id: string): BotRow | undefined {
