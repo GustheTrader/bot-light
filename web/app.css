@@ -4,7 +4,7 @@
   --line: #262a31;
   --fg: #e8eaed;
   --muted: #8b9199;
-  --accent: #d8a657;
+  --accent: #22d3ee;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -70,7 +70,7 @@ button {
   border-radius: 9px;
   border: 1px solid var(--accent);
   background: var(--accent);
-  color: #17130a;
+  color: #04232a;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -83,7 +83,7 @@ button.ghost { background: none; color: var(--fg); border-color: var(--line); fo
   border: 1px solid var(--accent);
   border-radius: 12px;
   padding: 10px 13px;
-  background: #1b1710;
+  background: #0c1d22;
   display: grid;
   gap: 8px;
   max-width: 70ch;
@@ -162,7 +162,7 @@ menu { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 0; padd
 .job { font-size: 12px; line-height: 1.4; }
 .pill { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
 .pill.completed { color: #6cc28a; border-color: #2f5b40; }
-.pill.running, .pill.queued { color: var(--accent); border-color: #5b4a2c; }
+.pill.running, .pill.queued { color: var(--accent); border-color: #1e5560; }
 .pill.failed, .pill.interrupted, .pill.cancelled { color: #d46a6a; border-color: #5b2f2f; }
 .send-grok { display: flex; gap: 6px; }
 .send-grok input { flex: 1; min-width: 0; padding: 5px 8px; font-size: 12px; border-radius: 8px; }
