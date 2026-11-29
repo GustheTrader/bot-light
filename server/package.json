@@ -12,13 +12,14 @@
     "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.56.0",
+    "@agentclientprotocol/codex-acp": "1.10.0",
     "@hono/node-server": "^2.1.6",
-    "better-sqlite3": "^13.0.3",
-    "hono": "^4.13.17"
+    "hono": "^4.13.17",
+    "pi-acp": "0.0.34"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^22.10.2",
+    "@types/node": "^24.0.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }

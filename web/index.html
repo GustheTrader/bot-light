@@ -25,18 +25,29 @@
       </form>
     </main>
 
-    <dialog id="make">
-      <form id="make-form" method="dialog">
-        <h2>New bot</h2>
-        <label>Name<input name="name" required autocomplete="off" placeholder="Scout" /></label>
-        <label>Harness<select name="harness" id="harness-select"></select></label>
-        <label>Model<select name="model" id="model-select"></select></label>
-        <menu>
-          <button class="ghost" type="button" onclick="document.getElementById('make').close()">Cancel</button>
-          <button type="submit">Create</button>
-        </menu>
-      </form>
-    </dialog>
+    <aside id="side">
+      <section>
+        <div class="side-title"><span>Engine</span><span id="engine-bot" class="small muted"></span></div>
+        <div class="card" id="engine">
+          <p class="small muted">Pick a bot to see its harness and model.</p>
+        </div>
+      </section>
+      <section>
+        <div class="side-title"><span>Grok bridge</span></div>
+        <div class="card" id="bridge"><p class="small muted">Loading…</p></div>
+      </section>
+      <section>
+        <div class="side-title"><span>New bot</span></div>
+        <form class="card" id="make-form">
+          <div class="setting"><span>Name</span><input name="name" id="make-name" required autocomplete="off" placeholder="Scout" /></div>
+          <div class="setting"><span>Harness</span><select name="harness" id="harness-select"></select></div>
+          <div class="setting"><span>Model</span><select name="model" id="model-select"></select></div>
+          <div class="conn small muted" id="make-conn"></div>
+          <div class="actions"><button type="submit" class="small-btn">Create</button></div>
+        </form>
+      </section>
+    </aside>
+
     <dialog id="setup" class="wide">
       <div class="setup-body">
         <h2>Set up Bot Light</h2>

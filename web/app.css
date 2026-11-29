@@ -11,7 +11,7 @@
 body {
   margin: 0;
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 240px 1fr 300px;
   height: 100vh;
   background: var(--bg);
   color: var(--fg);
@@ -127,3 +127,43 @@ menu { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 0; padd
 .provider code { font-size: 11px; }
 .key-form { display: flex; gap: 6px; }
 .key-form input { width: 132px; padding: 6px 8px; font-size: 12px; }
+
+/* ---- right panel ---- */
+#side {
+  border-right: none;
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  gap: 18px;
+}
+#side section { display: grid; gap: 8px; }
+.side-title { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 2px; }
+.card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  background: #121418;
+}
+.card p { margin: 0; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.setting > span { flex: none; }
+.setting select, .setting input { min-width: 0; width: 170px; padding: 5px 8px; font-size: 12px; border-radius: 8px; }
+.conn { margin-top: -4px; line-height: 1.35; }
+.actions { display: flex; align-items: center; gap: 10px; }
+.actions .ghost.small, .small-btn { padding: 5px 12px; font-size: 12px; }
+.status { color: var(--muted); display: flex; align-items: center; gap: 6px; word-break: break-all; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.dot.ok { background: #6cc28a; }
+.dot.bad { background: #d46a6a; }
+@media (max-width: 900px) { body { grid-template-columns: 200px 1fr; } #side { display: none; } }
+
+.jobs { display: grid; gap: 6px; }
+.job { font-size: 12px; line-height: 1.4; }
+.pill { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
+.pill.completed { color: #6cc28a; border-color: #2f5b40; }
+.pill.running, .pill.queued { color: var(--accent); border-color: #5b4a2c; }
+.pill.failed, .pill.interrupted, .pill.cancelled { color: #d46a6a; border-color: #5b2f2f; }
+.send-grok { display: flex; gap: 6px; }
+.send-grok input { flex: 1; min-width: 0; padding: 5px 8px; font-size: 12px; border-radius: 8px; }
+.send-grok .ghost.small { padding: 5px 10px; font-size: 12px; }

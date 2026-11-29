@@ -1,15 +1,35 @@
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
 import { env } from './env.js';
 
 fs.mkdirSync(path.dirname(env.dbPath), { recursive: true });
 
-export const db = new Database(env.dbPath);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+export const db = new DatabaseSync(env.dbPath);
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA foreign_keys = ON');
 
 export const now = () => new Date().toISOString();
+
+/**
+ * better-sqlite3's db.transaction(fn) for node:sqlite: returns a function that runs fn inside
+ * BEGIN IMMEDIATE … COMMIT, rolling back if it throws. A call made while a transaction is already
+ * open just runs inside it, so the bridge's nested transitions behave as one unit.
+ */
+export function tx<T>(fn: () => T): () => T {
+  return () => {
+    if (db.isTransaction) return fn();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  };
+}
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS bots (

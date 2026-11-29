@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
+import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { env } from './env.js';
@@ -34,12 +35,57 @@ export const HARNESSES: HarnessDef[] = [
 
 export const isHarnessId = (v: unknown): v is HarnessId => HARNESSES.some((h) => h.id === v);
 
+/**
+ * Adapters that ship with bot-light as npm dependencies (same pins as Bot HQ's deploy/interserver/setup.sh).
+ * They run as `node <their bin script>`, so they work without a global install, a PATH entry, or Windows
+ * .cmd shims. The harness's own sign-in still comes from the machine: `codex login`, `claude` then /login.
+ */
+const BUNDLED: Record<string, string> = {
+  'codex-acp': '@agentclientprotocol/codex-acp',
+  'claude-agent-acp': '@agentclientprotocol/claude-agent-acp',
+  'pi-acp': 'pi-acp',
+};
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const bundled = new Map<string, string | null>();
+function bundledScript(bin: string): string | null {
+  if (bundled.has(bin)) return bundled.get(bin)!;
+  let found: string | null = null;
+  const pkg = BUNDLED[bin];
+  if (pkg) {
+    // Workspaces hoist to the repo root, so walk up from server/dist (or server/src under tsx).
+    for (let dir = HERE; ; dir = path.dirname(dir)) {
+      const manifest = path.join(dir, 'node_modules', pkg, 'package.json');
+      if (fs.existsSync(manifest)) {
+        const m = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+        const rel = typeof m.bin === 'string' ? m.bin : m.bin?.[bin];
+        if (rel) found = path.join(path.dirname(manifest), rel);
+        break;
+      }
+      if (path.dirname(dir) === dir) break;
+    }
+  }
+  bundled.set(bin, found);
+  return found;
+}
+
+/** The argv to launch a harness: the bundled adapter under this Node when there is one, else the command as written. */
+export function harnessArgv(command: string[]): string[] {
+  const script = bundledScript(command[0]);
+  return script ? [process.execPath, script, ...command.slice(1)] : command;
+}
+
 const installed = new Map<string, boolean>();
-/** Whether the harness's program is on this machine (Hermes always is: it runs the bots). */
+/** Whether the harness's program is on this machine: bundled with bot-light, or found on PATH. */
 export function harnessInstalled(h: HarnessDef): boolean {
   if (!h.command) return true;
   const bin = h.command[0];
-  if (!installed.has(bin)) installed.set(bin, spawnSync('sh', ['-c', `command -v ${bin}`], { stdio: 'ignore' }).status === 0);
+  if (bundledScript(bin)) return true;
+  if (!installed.has(bin)) {
+    const probe = process.platform === 'win32'
+      ? spawnSync('where', [bin], { stdio: 'ignore', windowsHide: true })
+      : spawnSync('sh', ['-c', `command -v ${bin}`], { stdio: 'ignore' });
+    installed.set(bin, probe.status === 0);
+  }
   return installed.get(bin)!;
 }
 
@@ -202,6 +248,24 @@ function sharedLinks(dirs: Record<string, string>): [to: string, from: string][]
 }
 
 /**
+ * Link a shared sign-in or config into a bot's dirs. A symlink first. Windows refuses those without
+ * admin or Developer Mode, so there a folder becomes a junction and a file a hard link (neither needs
+ * privileges). A hard link shares the bytes, but a tool that rewrites its file by rename (a token
+ * refresh) splits it from the original; the next new bot links the fresh one.
+ */
+function linkShared(from: string, to: string) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  try {
+    fs.symlinkSync(from, to);
+    return;
+  } catch (e) {
+    if (process.platform !== 'win32') throw e;
+  }
+  if (fs.statSync(from).isDirectory()) fs.symlinkSync(from, to, 'junction');
+  else fs.linkSync(from, to);
+}
+
+/**
  * The env a bot's harness processes get for home and config. Bots must not share these: a harness
  * turn can read anything in its own config dir, including another bot's transcripts. Credentials are
  * symlinked from the shared dirs, so one sign-in still serves every bot.
@@ -225,22 +289,59 @@ export function botEnvDirs(botId: string): Record<string, string> {
     fs.mkdirSync(`${dirs.HOME}/.config`, { recursive: true, mode: 0o700 });
     for (const [to, from] of sharedLinks(dirs)) {
       if (fs.existsSync(to) || !fs.existsSync(from)) continue;
-      fs.symlinkSync(from, to);
+      try {
+        linkShared(from, to);
+      } catch { /* a missing link costs a sign-in, not the turn */ }
     }
-  } catch { /* a missing link costs a sign-in, not the turn */ }
+  } catch { /* the bot's dirs could not be made; the harness falls back to its defaults */ }
   return dirs;
 }
 
-const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG',
+/** What a Windows program needs from the environment to start at all (sockets, crypto, temp files, ~). */
+const WINDOWS_ENV = process.platform === 'win32'
+  ? ['SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'COMPUTERNAME', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS']
+  : [];
+const PASS_ENV = [...WINDOWS_ENV, 'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG',
   // Model keys the harness itself reads from the environment (the DeepSeek Harness); the ACP
   // agents that keep keys in files get them through their config dirs instead.
-  'DEEPSEEK_API_KEY', 'OPENROUTER_API_KEY'];
+  'DEEPSEEK_API_KEY', 'OPENROUTER_API_KEY',
+  // Saved from the Setup panel: a Claude plan token (claude setup-token) or pay-per-token keys.
+  'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+/**
+ * codex-acp runs the codex.exe from @openai/codex's platform package. Windows cannot start a program
+ * whose full path is 260 characters or more (MAX_PATH), and a deep install folder gets there. Then use
+ * the Codex installed on this machine instead. CODEX_PATH set by the operator always wins.
+ */
+let codexPathMemo: string | null | undefined;
+function codexPath(): string | null {
+  if (process.env.CODEX_PATH) return process.env.CODEX_PATH;
+  if (codexPathMemo !== undefined) return codexPathMemo;
+  codexPathMemo = null;
+  if (process.platform === 'win32') {
+    const script = bundledScript('codex-acp'); // <root>/node_modules/@agentclientprotocol/codex-acp/dist/index.js
+    const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+    const bundledExe = script
+      ? path.join(script, '..', '..', '..', '..', '@openai', `codex-win32-${process.arch}`, 'vendor', triple, 'bin', 'codex.exe')
+      : '';
+    if (!bundledExe || bundledExe.length >= 260 || !fs.existsSync(bundledExe)) {
+      const found = spawnSync('where', ['codex.exe'], { encoding: 'utf8', windowsHide: true });
+      const first = found.status === 0 ? found.stdout.split(/\r?\n/).find((l) => l.trim()) : undefined;
+      if (first) codexPathMemo = first.trim();
+    }
+  }
+  return codexPathMemo;
+}
+
 function harnessEnv(screenId: string | null, harness?: HarnessId, botId?: string): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const k of PASS_ENV) if (process.env[k] !== undefined) out[k] = process.env[k];
   // pi-acp starts `pi` itself; the wrapper adds --approve so the bot's own .pi/mcp.json (which
   // carries the app's hq server) is read without an interactive trust prompt.
   if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url));
+  if (harness === 'codex') {
+    const codex = codexPath();
+    if (codex) out.CODEX_PATH = codex;
+  }
   // Its windows and browser land on the bot's own screen.
   return { ...out, ...(botId ? botEnvDirs(botId) : {}), DISPLAY: undefined, NO_COLOR: '1' };
 }
@@ -289,7 +390,7 @@ function piHqConfig(cwd: string, botId: string) {
 
 /** `key` names the process in `agents`: the bot's id, or a separate one for a settings check. */
 function startAgent(key: string, botId: string, harness: HarnessDef, screenId: string | null): Agent {
-  const [cmd, ...args] = harness.command!;
+  const [cmd, ...args] = harnessArgv(harness.command!);
   const cwd = `${LIB_ROOT}/${botId}`;
   fs.mkdirSync(cwd, { recursive: true });
   if (harness.id === 'pi') { quietPi(cwd); piHqConfig(cwd, botId); }
@@ -297,7 +398,10 @@ function startAgent(key: string, botId: string, harness: HarnessDef, screenId: s
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     // Its own process group, so stopping it also stops what it started (Codex runs a helper process).
-    detached: true,
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    // A PATH-found adapter on Windows is usually a .cmd shim, which only a shell can start.
+    shell: process.platform === 'win32' && cmd !== process.execPath,
     env: harnessEnv(screenId, harness.id, botId),
   });
   const a: Agent = { child, botId, harness: harness.id, nextId: 1, waiting: new Map(), session: null, onUpdate: null, dead: false };
@@ -390,7 +494,12 @@ export function stopHarness(botId: string) {
   const a = agents.get(botId);
   if (!a) return;
   agents.delete(botId);
-  try { if (a.child.pid) process.kill(-a.child.pid, 'SIGTERM'); else a.child.kill('SIGTERM'); } catch { /* already gone */ }
+  try {
+    // Windows has no process groups: taskkill /T stops the adapter and everything it started.
+    if (process.platform === 'win32' && a.child.pid) spawnSync('taskkill', ['/pid', String(a.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    else if (a.child.pid) process.kill(-a.child.pid, 'SIGTERM');
+    else a.child.kill('SIGTERM');
+  } catch { /* already gone */ }
 }
 
 /**

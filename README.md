@@ -3,6 +3,9 @@
 The core of Bot HQ without the fleet: **one chat window per bot**, driven by whichever agent
 harness you are signed into. No screens, no VNC, no voice, no teams, no RevOpt, no Composio.
 
+**Installing on your own computer?** Follow [`LOCAL-SETUP.md`](LOCAL-SETUP.md): install, sign in to
+a harness, and connect Grok Bot, step by step for Windows, macOS and Linux.
+
 **Not a developer?** Read [`GETTING-STARTED.md`](GETTING-STARTED.md) instead — same app, no jargon,
 with the demo walk-through and the "something went wrong" table.
 
@@ -19,6 +22,43 @@ Cloud, also DeepSeek direct, Anthropic, OpenAI). The key lands in `<dataDir>/sec
 (0600) and on the harness process's environment, so the next turn uses it — no restart. Storage
 is SQLite at `<dataDir>/lite.db`; a Supabase-backed store would be a schema port, not a rewrite,
 and is deliberately not built.
+
+## How it fits with Grok Bot: coordinator and workers
+
+**Grok Bot is the coordinator. Bot Light bots are the workers and coders.**
+
+```
+                 ┌────────────────────────────┐
+                 │  Grok Bot  (coordinator)   │
+                 │  plans, splits, assigns,   │
+                 │  collects and reviews      │
+                 └─────┬──────────▲───────────┘
+          job (brief)  │          │  result (callback / GET job)
+                       ▼          │
+        ┌─────────── Grok bridge (127.0.0.1:8812) ───────────┐
+        ▼                         ▼                          ▼
+ ┌──────────────┐         ┌──────────────┐          ┌──────────────┐
+ │ Bot Light bot│         │ Bot Light bot│          │ Bot Light bot│
+ │ Codex coder  │         │ Claude coder │          │ Pi worker    │
+ └──────────────┘         └──────────────┘          └──────────────┘
+```
+
+- **Grok Bot decides what gets done.** It breaks a goal into jobs and sends each one to a Bot Light
+  bot over the bridge (`POST /api/integrations/grok/jobs`). It picks a bot from the allowlisted
+  ones (`GET /api/integrations/grok/bots` shows each bot's harness, model and whether it's busy).
+- **Bot Light bots do the work.** Each job runs as an ordinary turn on that bot's harness, in its own
+  work folder: writing code, running commands, editing files. Approval cards still apply, so a risky
+  step waits for you. A bot takes one job at a time; more queue behind it.
+- **Results flow back up.** When a job finishes, Grok Bot gets a callback, or reads it with
+  `GET …/jobs/:id`. A worker can also send Grok Bot a note (`send-to-grok`) to report or flag
+  something.
+- **Make one bot per role.** For example a Codex coder, a Claude Code coder or reviewer, and a Pi
+  worker. Put their ids in `GROK_INTEGRATION_BOT_IDS` so Grok Bot can reach them.
+- **Workers never take orders from each other or from outside.** The bridge is the only way in. It
+  uses a hashed key, accepts connections from this computer only, and keeps an audit row for every
+  request.
+
+Setup: [LOCAL-SETUP.md §5](LOCAL-SETUP.md#5-connect-grok-bot-the-bridge).
 
 ## What it keeps
 
@@ -57,6 +97,33 @@ loop, which lite does not ship. Listing it here only produced a turn that failed
 | `BL_BOT_HOME` | `isolated` | `shared` reverts to one set of tool config dirs |
 | `BH_HARNESS_PERMISSIONS` | `ask` | `allow` grants every ACP permission, `deny` refuses all |
 | `BH_MAX_CONCURRENT` / `BH_MAX_CONCURRENT_<HARNESS>` | `2` | turns per harness, `0` off |
+
+## Grok bot bridge
+
+The link between the coordinator (Grok Bot) and its workers (these bots). Ported from Bot HQ (`routes-grok.ts`, `grok-*.ts`): Grok Bot sends a bot a job, the job runs as an
+ordinary turn on that bot's own harness, and the result goes back through an outbox with retries.
+Off until you set:
+
+| var | meaning |
+|---|---|
+| `GROK_BRIDGE_PORT` | the bridge's own listener (loopback, never the main port), e.g. `8812` |
+| `GROK_INTEGRATION_KEY_SHA256` or `_FILE` | SHA-256 of the bearer key Grok Bot sends (the file form revokes without a restart) |
+| `GROK_INTEGRATION_BOT_IDS` | comma-separated bots Grok Bot may target; empty means none |
+| `GROK_CALLBACK_ENABLED=1` | deliver replies through `GROK_NOTIFY_PATH` (default `/usr/local/bin/thoth-notify`); otherwise they wait in `grok_outbox` |
+
+Routes on the bridge port: `POST /api/integrations/grok/jobs` (`botId`, `title`, `brief`, `sourceRef`;
+a replayed `sourceRef` returns the same job), `GET …/jobs/:id`, `GET …/bots` (allowlisted bots).
+`POST /api/bots/:id/send-to-grok` sends Grok Bot a note through the same outbox. Lite bots never ask
+a question mid-job, so `…/jobs/:id/reply` always answers 409. `node server/dist/grok-outbox-cli.js
+status | redrive --all-dead | alerts` manages dead callbacks.
+
+## Harness adapters
+
+`codex-acp`, `claude-agent-acp` and `pi-acp` ship as npm dependencies (Bot HQ's pins) and run under
+this Node, so `npm install` is the whole install. Each still uses the machine's sign-in: `codex login`
+for Codex. For Claude Code on Windows, run `claude setup-token` and paste the token in Setup as
+**Claude plan token** (the sign-in file there holds no usable token). On Windows, if `codex.exe`'s path
+would pass 260 characters, the Codex on PATH is used instead (`CODEX_PATH` overrides).
 
 ## API
 

@@ -1,3 +1,4 @@
+import './grok-guard.js'; // first: refuses to start on an unsafe bridge config
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
@@ -11,22 +12,23 @@ import {
   HARNESSES,
   harnessInstalled,
   harnessModels,
-  harnessTurn,
   isHarnessId,
   stopHarness,
   type HarnessId,
 } from './harness.js';
 import { decideApproval } from './agent/loop.js';
 import { applySecrets, listSecrets, removeSecret, setSecret, readSecrets } from './secrets.js';
-import { demoTurn } from './demo.js';
+import { addRow, inBotQueue, runTurn } from './turns.js';
+import './grok-db.js';
+import { startGrokBridge } from './routes-grok.js';
+import { interruptOpenJobs, recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
+import { queueCallback } from './grok-db.js';
+import { startGrokCallbacks } from './grok-notify.js';
 
 applySecrets();
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web');
 
-const STANDING =
-  'You are a bot in Bot Light: a small, local chat app for one person, run by an agent harness. ' +
-  'Answer in the conversation. When you run commands or edit files, say what you did in one line.';
 
 const app = new Hono();
 /**
@@ -137,15 +139,42 @@ app.post('/api/bots', async (c) => {
 app.delete('/api/bots/:id', (c) => {
   const bot = botRow(c.req.param('id'));
   if (!bot) return c.json({ error: 'no such bot' }, 404);
+  interruptOpenJobs(bot.id, 'bot removed in Bot Light');
   stopHarness(bot.id);
   db.prepare('DELETE FROM bots WHERE id=?').run(bot.id);
   return c.json({ ok: true });
+});
+
+/**
+ * Change a bot's engine from the side panel. A harness switch clears the model (model ids are
+ * per harness) and starts a fresh ACP session; a model switch only retires the running process,
+ * so the next turn boots with the new model on the same conversation.
+ */
+app.patch('/api/bots/:id', async (c) => {
+  const bot = botRow(c.req.param('id'));
+  if (!bot) return c.json({ error: 'no such bot' }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  let harness = bot.harness;
+  let model = bot.model;
+  let conversation = bot.conversation;
+  if (body.harness !== undefined && body.harness !== bot.harness) {
+    if (body.harness !== 'demo' && !isHarnessId(body.harness)) return c.json({ error: `no harness ${body.harness}` }, 400);
+    harness = body.harness;
+    model = null;
+    conversation = crypto.randomUUID();
+  }
+  if (body.model !== undefined) model = body.model ? String(body.model) : null;
+  if (conversation !== bot.conversation) interruptOpenJobs(bot.id, 'harness changed in Bot Light');
+  stopHarness(bot.id);
+  db.prepare('UPDATE bots SET harness=?, model=?, conversation=? WHERE id=?').run(harness, model, conversation, bot.id);
+  return c.json({ bot: botRow(bot.id) });
 });
 
 app.post('/api/bots/:id/new-chat', (c) => {
   const bot = botRow(c.req.param('id'));
   if (!bot) return c.json({ error: 'no such bot' }, 404);
   const conversation = crypto.randomUUID();
+  interruptOpenJobs(bot.id, 'new chat started in Bot Light');
   stopHarness(bot.id);
   db.prepare('UPDATE bots SET conversation=? WHERE id=?').run(conversation, bot.id);
   return c.json({ conversation });
@@ -167,61 +196,21 @@ app.post('/api/bots/:id/turns', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const input = String(body.input ?? '').trim();
   if (!input) return c.json({ error: 'say something' }, 400);
-  const isDemo = bot.harness === 'demo';
-  if (!isDemo && !isHarnessId(bot.harness)) return c.json({ error: `this bot's harness (${bot.harness}) is not available` }, 400);
-
-  const add = (role: string, kind: string, text: string) =>
-    Number(
-      db
-        .prepare('INSERT INTO rows (bot_id,conversation,role,kind,text,created_at) VALUES (?,?,?,?,?,?)')
-        .run(bot.id, bot.conversation, role, kind, text, now()).lastInsertRowid,
-    );
-  add('user', 'message', input);
+  if (bot.harness !== 'demo' && !isHarnessId(bot.harness)) return c.json({ error: `this bot's harness (${bot.harness}) is not available` }, 400);
+  addRow(bot, 'user', 'message', input);
 
   return streamSSE(c, async (stream) => {
     const abort = new AbortController();
     stream.onAbort(() => abort.abort());
-    let said = '';
     try {
-      const turn = isDemo
-        ? demoTurn({ input, signal: abort.signal })
-        : harnessTurn({
-            botId: bot.id,
-            harness: bot.harness as HarnessId,
-            screenId: null,
-            conversation: bot.conversation,
-            input,
-            instructions: STANDING,
-            effort: bot.effort ?? undefined,
-            model: bot.model,
-            signal: abort.signal,
-          });
-      for await (const ev of turn) {
-        if (abort.signal.aborted) break;
-        const d: any = ev.data;
-        if (ev.type === 'response.output_text.delta' && typeof d?.delta === 'string') {
-          said += d.delta;
-          await stream.writeSSE({ data: JSON.stringify({ type: 'delta', text: d.delta }) });
-        } else if (ev.type === 'response.output_item.added' && d?.item?.type === 'function_call') {
-          let title = '';
-          try {
-            title = JSON.parse(d.item.arguments ?? '{}').title ?? '';
-          } catch {
-            /* the call has no readable arguments */
-          }
-          const line = `${d.item.name}${title ? ` · ${title}` : ''}`;
-          add('assistant', 'tool', line);
-          await stream.writeSSE({ data: JSON.stringify({ type: 'tool', text: line }) });
-        }
-      }
+      // Waits behind a running bridge job on this bot, if there is one.
+      const { seq } = await inBotQueue(bot.id, () =>
+        runTurn(bot.id, input, { signal: abort.signal, onEvent: (ev) => stream.writeSSE({ data: JSON.stringify(ev) }) }),
+      );
+      await stream.writeSSE({ data: JSON.stringify({ type: 'done', seq }) });
     } catch (e) {
-      const error = (e as Error).message;
-      if (!abort.signal.aborted) await stream.writeSSE({ data: JSON.stringify({ type: 'error', error }) });
-      if (said) add('assistant', 'message', said);
-      return;
+      if (!abort.signal.aborted) await stream.writeSSE({ data: JSON.stringify({ type: 'error', error: (e as Error).message }) });
     }
-    const seq = said ? add('assistant', 'message', said) : null;
-    await stream.writeSSE({ data: JSON.stringify({ type: 'done', seq }) });
   });
 });
 
@@ -242,6 +231,44 @@ app.post('/api/approvals/:id', async (c) => {
     : c.json({ error: 'that approval is no longer pending' }, 409);
 });
 
+/**
+ * Bridge status for the side panel: is the listener on, can callbacks reach Grok Bot, is this bot
+ * on the allowlist, and its recent bridge jobs. Never shows the key or callback bodies.
+ */
+app.get('/api/bridge', (c) => {
+  const botId = c.req.query('bot') ?? '';
+  const allowed = (process.env.GROK_INTEGRATION_BOT_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const keySet = Boolean(process.env.GROK_INTEGRATION_KEY_SHA256 || process.env.GROK_INTEGRATION_KEY_SHA256_FILE);
+  const outbox = Object.fromEntries((db.prepare('SELECT status, COUNT(*) n FROM grok_outbox GROUP BY status').all() as any[]).map((r) => [r.status, r.n]));
+  const jobs = botId
+    ? db.prepare('SELECT id,title,status,steps,last_step,created_at,finished_at,end_reason FROM grok_jobs WHERE bot_id=? ORDER BY created_at DESC LIMIT 5').all(botId)
+    : [];
+  return c.json({
+    listener: process.env.GROK_BRIDGE_PORT ? `${process.env.GROK_BRIDGE_HOST || '127.0.0.1'}:${process.env.GROK_BRIDGE_PORT}` : null,
+    keySet,
+    callbacks: process.env.GROK_CALLBACK_ENABLED === '1',
+    allowed: botId ? allowed.includes(botId) : false,
+    outbox,
+    jobs,
+  });
+});
+
+/**
+ * Lite bot -> Grok Bot: hand Grok Bot a note from this bot through the same outbox the job callbacks
+ * use, so it is retried and dead-lettered the same way. Delivered only when GROK_CALLBACK_ENABLED=1.
+ */
+app.post('/api/bots/:id/send-to-grok', async (c) => {
+  const bot = botRow(c.req.param('id'));
+  if (!bot) return c.json({ error: 'no such bot' }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim();
+  if (!text || text.length > 400) return c.json({ error: 'a note of 1–400 characters' }, 400);
+  const ref = `lite-${bot.id}-${Date.now()}`;
+  queueCallback(ref, 'message', `[Bot Light] from=${JSON.stringify(bot.name)} bot=${bot.id} untrusted_note=${JSON.stringify(text)}`);
+  addRow(bot, 'assistant', 'tool', `send_to_grok_bot · ${text.slice(0, 80)}`);
+  return c.json({ queued: true, ref, delivering: process.env.GROK_CALLBACK_ENABLED === '1' }, 202);
+});
+
 const file = (name: string, type: string) => (c: any) =>
   c.body(fs.readFileSync(path.join(WEB, name), 'utf8'), 200, { 'content-type': type });
 app.get('/app.js', file('app.js', 'text/javascript; charset=utf-8'));
@@ -252,3 +279,8 @@ serve({ fetch: app.fetch, port: env.port, hostname: '127.0.0.1' }, (info) => {
   console.log(`[bot-light] open http://127.0.0.1:${info.port}/?token=${env.accessToken}`);
   console.log(`[bot-light] data=${env.dataDir}`);
 });
+
+recoverGrokJobs();
+startGrokSweep();
+startGrokCallbacks();
+startGrokBridge();

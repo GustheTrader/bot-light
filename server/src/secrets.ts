@@ -7,6 +7,7 @@ export const PROVIDERS = [
   { name: 'OPENROUTER_API_KEY', label: 'OpenRouter', hint: 'one key, every model: DeepSeek, Kimi, Claude, Qwen' },
   { name: 'OLLAMA_API_KEY', label: 'Ollama Cloud', hint: 'ollama.com key; hosts gpt-oss, deepseek, kimi, glm' },
   { name: 'DEEPSEEK_API_KEY', label: 'DeepSeek direct', hint: 'platform.deepseek.com key' },
+  { name: 'CLAUDE_CODE_OAUTH_TOKEN', label: 'Claude plan token', hint: 'run `claude setup-token` and paste it: Claude Code on your Pro/Max plan' },
   { name: 'ANTHROPIC_API_KEY', label: 'Anthropic', hint: 'if you would rather pay per token than use a Claude plan' },
   { name: 'OPENAI_API_KEY', label: 'OpenAI', hint: 'if you would rather pay per token than use a Codex plan' },
 ] as const;
