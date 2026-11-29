@@ -17,11 +17,13 @@ Optional, only for the harnesses you want to use:
 |---|---|---|
 | Codex | ChatGPT Plus/Pro + the Codex CLI | `codex login`, or from the browser (see §4) |
 | Claude Code | Claude Pro/Max + the Claude Code CLI | from the browser (see §4) |
-| Pi | the Pi CLI | its own sign-in |
-| DeepSeek Harness, OpenCode | `dsh` / `opencode` on your PATH | their own |
+| Pi | nothing to install | a key in Setup (OpenRouter, Anthropic, OpenAI, DeepSeek), or `pi` then `/login` |
+| DeepSeek Harness | nothing to install (needs Node 24.9+) | a DeepSeek key in Setup, or an OpenRouter key |
+| OpenCode | `opencode` on your PATH | its own |
 
-The **adapters** that connect Bot Light to Codex, Claude Code and Pi (`codex-acp`,
-`claude-agent-acp`, `pi-acp`) come with `npm install`. You don't install them yourself.
+`npm install` brings the **adapters** for Codex, Claude Code and Pi (`codex-acp`,
+`claude-agent-acp`, `pi-acp`), the **Pi CLI** itself, and **DeepSeek Harness** (`dsh`). You don't
+install those yourself. Codex and Claude Code still need their own CLIs for signing in.
 
 ---
 
@@ -125,6 +127,17 @@ claude setup-token
 ```
 
 and paste the token in **Setup → Subscription (OAuth) → Claude plan token**.
+
+### Pi and DeepSeek Harness
+
+Both ship with Bot Light and need only a key:
+
+- **DeepSeek Harness**: paste a **DeepSeek** key in Setup (its default route is
+  `deepseek-official` / `deepseek-v4-flash`), or an **OpenRouter** key and pick an
+  OpenRouter-routed model.
+- **Pi**: paste any key Pi supports in Setup (OpenRouter, Anthropic, OpenAI, DeepSeek), then pick
+  a model in the Engine card. To use a subscription instead, run `pi` once in a terminal and type
+  `/login`. Bot Light links that sign-in into every Pi bot.
 
 ### API keys
 
@@ -238,6 +251,7 @@ beyond your computer.
 |---|---|---|
 | "Bot Light is locked" | opened without the token | use the `?token=…` link from the start-up line |
 | `EADDRINUSE` on start | an old Bot Light is still running | close it, or on Windows `Get-NetTCPConnection -LocalPort 8811` → `Stop-Process -Id <pid>` |
+| `npm install` fails: `spawn C:\WINDOWS\system32\cmd.exe ENOENT` | the folder path is too deep for Windows (260-character limit) | clone to a short path like `C:\bot-light`, or run `npm install --ignore-scripts` (the scripts it skips are no-ops) |
 | Codex: `spawn … codex.exe ENOENT` | install path is too long, and no Codex on PATH | install the Codex CLI, set `CODEX_PATH`, or clone to a shorter path |
 | Claude Code: `Authentication required` | not signed in | Engine → **Sign in with Claude…**, or `claude setup-token` → **Setup → Claude plan token**, or switch to **API key** |
 | `This bot signs in with an API key, but no OpenAI key is saved` | bot set to API key, no key | add the key in **Setup → API keys**, or switch the bot back to **Plan** |

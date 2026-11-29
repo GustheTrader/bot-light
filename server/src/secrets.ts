@@ -4,9 +4,9 @@ import { env } from './env.js';
 
 /** The only keys the browser may write. Anything else is a typo, not a provider. */
 export const PROVIDERS = [
-  { name: 'OPENROUTER_API_KEY', kind: 'api', label: 'OpenRouter', hint: 'one key, every model: DeepSeek, Kimi, Claude, Qwen' },
+  { name: 'OPENROUTER_API_KEY', kind: 'api', label: 'OpenRouter', hint: 'one key, every model: DeepSeek, Kimi, Claude, Qwen. Works with Pi and DeepSeek Harness' },
   { name: 'OLLAMA_API_KEY', kind: 'api', label: 'Ollama Cloud', hint: 'ollama.com key; hosts gpt-oss, deepseek, kimi, glm' },
-  { name: 'DEEPSEEK_API_KEY', kind: 'api', label: 'DeepSeek direct', hint: 'platform.deepseek.com key' },
+  { name: 'DEEPSEEK_API_KEY', kind: 'api', label: 'DeepSeek direct', hint: 'platform.deepseek.com key: DeepSeek Harness and Pi' },
   { name: 'CLAUDE_CODE_OAUTH_TOKEN', kind: 'subscription', label: 'Claude plan token', hint: 'for every Claude Code bot: run `claude setup-token` and paste it (or sign in per bot from its Engine card)' },
   { name: 'ANTHROPIC_API_KEY', kind: 'api', label: 'Anthropic', hint: 'Claude Code bots set to API key; pay per token' },
   { name: 'OPENAI_API_KEY', kind: 'api', label: 'OpenAI', hint: 'Codex bots set to API key; pay per token' },

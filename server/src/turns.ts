@@ -47,6 +47,9 @@ export async function runTurn(
   input: string,
   opts: { signal: AbortSignal; onEvent?: (ev: TurnEvent) => void | Promise<void> },
 ): Promise<{ said: string; seq: number | null; steps: number; lastStep: string | null }> {
+  // The person left (tab closed, request aborted) while this waited behind another turn: skip it,
+  // rather than spend a harness turn nobody will read.
+  if (opts.signal.aborted) throw new Error('cancelled before it started');
   // Re-read inside the queue: the harness or conversation may have changed while this waited.
   const bot = botRow(botId);
   if (!bot) throw new Error('no such bot');

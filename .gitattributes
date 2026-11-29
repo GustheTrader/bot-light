@@ -1,0 +1,4 @@
+# Launchers must keep their own line endings on every checkout: a shell script with CRLF fails
+# to run on macOS/Linux, and cmd.exe wants CRLF.
+server/scripts/pi-trusted text eol=lf
+server/scripts/*.cmd text eol=crlf

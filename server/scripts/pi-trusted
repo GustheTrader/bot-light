@@ -1,0 +1,8 @@
+#!/bin/sh
+# Pi, started by pi-acp for a Bot Light bot: the bot's folder is machine-written, so trust its
+# .pi/mcp.json without an interactive prompt. Uses the Pi bundled with bot-light when installed
+# (server/scripts -> ../../node_modules), else `pi` on PATH.
+here=$(cd "$(dirname "$0")" && pwd)
+bundled="$here/../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+if [ -f "$bundled" ]; then exec node "$bundled" --approve "$@"; fi
+exec pi --approve "$@"

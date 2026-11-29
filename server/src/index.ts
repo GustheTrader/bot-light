@@ -49,9 +49,18 @@ app.use('*', async (c, next) => {
   const header = c.req.header('authorization') ?? '';
   const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7) : '';
   const cookie = (c.req.header('cookie') ?? '').match(/(?:^|;\s*)bl_token=([^;]+)/)?.[1] ?? '';
-  if (timingSafeEqual(bearer, env.accessToken) || timingSafeEqual(decodeURIComponent(cookie), env.accessToken)) return next();
+  if (timingSafeEqual(bearer, env.accessToken) || timingSafeEqual(safeDecode(cookie), env.accessToken)) return next();
   return c.json({ error: 'Bot Light is locked: open it with ?token=… once, or send the token as a bearer' }, 401);
 });
+
+/** A cookie with a broken %-escape is just a wrong token, not a server error. */
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return '';
+  }
+}
 
 function timingSafeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -124,10 +133,12 @@ app.get('/api/bots', (c) => {
 
 app.post('/api/bots', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const name = String(body.name ?? '').trim();
+  const name = String(body.name ?? '').trim().slice(0, 60);
   if (!name) return c.json({ error: 'a bot needs a name' }, 400);
-  const harness =
-    body.harness === 'demo' ? 'demo' : isHarnessId(body.harness) ? body.harness : ('claude-code' as HarnessId);
+  if (body.harness !== undefined && body.harness !== 'demo' && !isHarnessId(body.harness)) {
+    return c.json({ error: `no harness ${String(body.harness).slice(0, 40)}` }, 400);
+  }
+  const harness = body.harness === 'demo' ? 'demo' : isHarnessId(body.harness) ? body.harness : ('claude-code' as HarnessId);
   const id = `bot_${crypto.randomBytes(6).toString('hex')}`;
   const work = path.join(env.workRoot, id);
   fs.mkdirSync(work, { recursive: true });

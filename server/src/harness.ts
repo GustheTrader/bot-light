@@ -44,7 +44,17 @@ const BUNDLED: Record<string, string> = {
   'codex-acp': '@agentclientprotocol/codex-acp',
   'claude-agent-acp': '@agentclientprotocol/claude-agent-acp',
   'pi-acp': 'pi-acp',
+  // DeepSeek Harness: `dsh --profile acp` is its ACP stdio profile. Needs Node 24.9+.
+  dsh: '@deepseek-ai/dsh',
 };
+/** Adapters that refuse to run on an older Node (their package.json `engines`). */
+const MIN_NODE: Record<string, [number, number]> = { dsh: [24, 9] };
+function nodeTooOld(bin: string): boolean {
+  const need = MIN_NODE[bin];
+  if (!need) return false;
+  const [maj, min] = process.versions.node.split('.').map(Number);
+  return maj < need[0] || (maj === need[0] && min < need[1]);
+}
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const bundled = new Map<string, string | null>();
 function bundledScript(bin: string): string | null {
@@ -79,6 +89,7 @@ const installed = new Map<string, boolean>();
 export function harnessInstalled(h: HarnessDef): boolean {
   if (!h.command) return true;
   const bin = h.command[0];
+  if (nodeTooOld(bin)) return false;
   if (bundledScript(bin)) return true;
   if (!installed.has(bin)) {
     const probe = process.platform === 'win32'
@@ -287,8 +298,10 @@ export function botEnvDirs(botId: string): Record<string, string> {
   try {
     for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
     fs.mkdirSync(`${dirs.HOME}/.config`, { recursive: true, mode: 0o700 });
+    const owned = ownedAuthFiles(root);
     for (const [to, from] of sharedLinks(dirs)) {
-      if (fs.existsSync(to) || !fs.existsSync(from)) continue;
+      // A sign-in file this bot owns is never linked back to yours (see claimOwnAuth).
+      if (owned.has(path.resolve(to)) || fs.existsSync(to) || !fs.existsSync(from)) continue;
       try {
         linkShared(from, to);
       } catch { /* a missing link costs a sign-in, not the turn */ }
@@ -366,6 +379,47 @@ function sameFile(a: string, b: string): boolean {
 export function detachShared(botFile: string, shared: string) {
   if (sameFile(botFile, shared) || isLink(botFile)) fs.rmSync(botFile, { force: true });
 }
+
+/**
+ * Which sign-in files a bot owns. A marker file in the bot's home root records it, so the
+ * re-linking in botEnvDirs (which runs on every harness start and every status check) cannot put
+ * the link to your own file back between "detach" and the moment a login is written. Without
+ * this, an API-key login or a per-bot sign-in was written through the restored link, over yours.
+ */
+export type AuthFile = 'codex' | 'claude';
+const ownMarker = (root: string, which: AuthFile) => path.join(root, `.own-${which}-auth`);
+function ownedAuthFiles(root: string): Set<string> {
+  const out = new Set<string>();
+  if (fs.existsSync(ownMarker(root, 'codex'))) out.add(path.resolve(root, 'codex', 'auth.json'));
+  if (fs.existsSync(ownMarker(root, 'claude'))) out.add(path.resolve(root, 'claude', '.credentials.json'));
+  return out;
+}
+const botRoot = (botId: string) => `${HOME_ROOT}/${botId}`;
+const authPath = (botId: string, which: AuthFile) =>
+  which === 'codex' ? path.join(botRoot(botId), 'codex', 'auth.json') : path.join(botRoot(botId), 'claude', '.credentials.json');
+
+/** The bot takes its own copy of a sign-in file: mark it first, then cut the link to yours. */
+export function claimOwnAuth(botId: string, which: AuthFile): string {
+  botEnvDirs(botId);
+  fs.writeFileSync(ownMarker(botRoot(botId), which), `${new Date().toISOString()}\n`);
+  const file = authPath(botId, which);
+  detachShared(file, which === 'codex' ? SHARED_AUTH.codex() : SHARED_AUTH.claude());
+  return file;
+}
+
+/** The bot goes back to your sign-in: drop its own file and marker, and link yours in again. */
+export function releaseOwnAuth(botId: string, which: AuthFile) {
+  const file = authPath(botId, which);
+  const shared = which === 'codex' ? SHARED_AUTH.codex() : SHARED_AUTH.claude();
+  if (!sameFile(file, shared)) fs.rmSync(file, { force: true });
+  fs.rmSync(ownMarker(botRoot(botId), which), { force: true });
+  botEnvDirs(botId);
+}
+
+/** Whether the bot has a sign-in file of its own (not a link to yours). */
+export function ownsAuth(botId: string, which: AuthFile): boolean {
+  return fs.existsSync(ownMarker(botRoot(botId), which)) && fs.existsSync(authPath(botId, which));
+}
 const isLink = (p: string) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 
 /**
@@ -375,19 +429,19 @@ const isLink = (p: string) => { try { return fs.lstatSync(p).isSymbolicLink(); }
  */
 function prepareAuthFiles(botId: string, harness: HarnessId) {
   if (harness !== 'codex' || botId === '_models') return;
-  const dirs = botEnvDirs(botId);
-  if (!dirs.CODEX_HOME) return;
-  const file = path.join(dirs.CODEX_HOME, 'auth.json');
+  if (BOT_HOME_MODE === 'shared') return;
   if (botAuthMode(botId) === 'api') {
-    detachShared(file, SHARED_AUTH.codex());
-  } else if (!sameFile(file, SHARED_AUTH.codex())) {
-    try {
-      const own = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (own?.OPENAI_API_KEY && !own?.tokens) {
-        fs.rmSync(file, { force: true });
-        botEnvDirs(botId); // links the shared ChatGPT login back in
-      }
-    } catch { /* no file of its own */ }
+    claimOwnAuth(botId, 'codex');
+    return;
+  }
+  // Subscription: an API-key login of the bot's own goes, so your ChatGPT login links back in.
+  // A per-bot ChatGPT sign-in (tokens) stays.
+  if (!ownsAuth(botId, 'codex')) return;
+  try {
+    const own = JSON.parse(fs.readFileSync(authPath(botId, 'codex'), 'utf8'));
+    if (own?.OPENAI_API_KEY && !own?.tokens) releaseOwnAuth(botId, 'codex');
+  } catch {
+    releaseOwnAuth(botId, 'codex');
   }
 }
 
@@ -396,7 +450,9 @@ function harnessEnv(screenId: string | null, harness?: HarnessId, botId?: string
   for (const k of PASS_ENV) if (process.env[k] !== undefined) out[k] = process.env[k];
   // pi-acp starts `pi` itself; the wrapper adds --approve so the bot's own .pi/mcp.json (which
   // carries the app's hq server) is read without an interactive trust prompt.
-  if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url));
+  // pi-acp starts `pi` through this launcher (bundled Pi, --approve). Windows needs the .cmd twin,
+  // which pi-acp starts through a shell.
+  if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL(process.platform === 'win32' ? '../scripts/pi-trusted.cmd' : '../scripts/pi-trusted', import.meta.url));
   if (harness === 'codex') {
     const codex = codexPath();
     if (codex) out.CODEX_PATH = codex;
@@ -628,9 +684,15 @@ function choicesOf(session: any, which: (o: any) => boolean): { option: any; val
   const options: any[] = Array.isArray(session?.configOptions) ? session.configOptions : [];
   const option = options.find(which);
   if (!option) return null;
-  const values = (Array.isArray(option.options) ? option.options : [])
-    .map((x: any) => ({ value: String(x?.value ?? x?.id ?? ''), name: String(x?.name ?? x?.value ?? x?.id ?? '') }))
-    .filter((x: { value: string }) => x.value);
+  // ACP select options come flat ([{value,name}]) or grouped ([{group,name,options:[{value,name}]}]);
+  // DeepSeek Harness groups its models by provider route. Flatten, keeping the group in the name.
+  const flat = (list: any[], group?: string): { value: string; name: string }[] =>
+    list.flatMap((x: any) =>
+      Array.isArray(x?.options)
+        ? flat(x.options, String(x?.name ?? x?.group ?? ''))
+        : [{ value: String(x?.value ?? x?.id ?? ''), name: `${group ? `${group} · ` : ''}${String(x?.name ?? x?.value ?? x?.id ?? '')}` }],
+    );
+  const values = flat(Array.isArray(option.options) ? option.options : []).filter((x) => x.value);
   return { option, values };
 }
 

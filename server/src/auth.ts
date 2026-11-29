@@ -3,7 +3,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, botRow } from './db.js';
-import { botEnvDirs, detachShared, stopHarness, SHARED_AUTH, type AuthMode } from './harness.js';
+import { botEnvDirs, claimOwnAuth, releaseOwnAuth, stopHarness, SHARED_AUTH, type AuthMode, type AuthFile } from './harness.js';
 
 /**
  * Both ways in, per bot, for the two harnesses that offer them:
@@ -78,6 +78,18 @@ export function cancelLogin(botId: string) {
   pending.delete(botId);
   clearTimeout(p.timer);
   kill(p.child);
+  giveBackIfEmpty(botId, p.kind);
+}
+
+/** A sign-in that ended without writing a login gives the bot your shared sign-in back. */
+function giveBackIfEmpty(botId: string, which: AuthFile) {
+  const dirs = botEnvDirs(botId);
+  const file = which === 'codex' ? path.join(dirs.CODEX_HOME ?? '', 'auth.json') : path.join(dirs.CLAUDE_CONFIG_DIR ?? '', '.credentials.json');
+  const j = readJson(file);
+  const signedIn = which === 'codex'
+    ? Boolean(j?.tokens || j?.OPENAI_API_KEY)
+    : Boolean(j?.claudeAiOauth?.accessToken || j?.claudeAiOauth?.refreshToken);
+  if (!signedIn) releaseOwnAuth(botId, which);
 }
 
 function loginState(botId: string) {
@@ -121,7 +133,7 @@ async function startClaude(botId: string): Promise<string> {
   if (!bin) throw new Error('Claude Code is not installed on this computer, so it cannot sign in. Install it, or use an API key.');
   const dir = botEnvDirs(botId).CLAUDE_CONFIG_DIR;
   if (!dir) throw new Error('This bot has no config folder of its own (BL_BOT_HOME=shared).');
-  detachShared(path.join(dir, '.credentials.json'), SHARED_AUTH.claude());
+  claimOwnAuth(botId, 'claude');
   const r = run(bin, ['auth', 'login', '--claudeai'], loginEnv({ CLAUDE_CONFIG_DIR: dir }));
   const mine: Pending = { kind: 'claude', ...r, timer: setTimeout(() => cancelLogin(botId), WAIT_MS) };
   pending.set(botId, mine);
@@ -147,8 +159,15 @@ async function finishClaude(botId: string, code: string) {
   let t: NodeJS.Timeout | undefined;
   const exit = await Promise.race([p.done, new Promise<'timeout'>((r) => { t = setTimeout(() => r('timeout'), 45_000); })]);
   clearTimeout(t);
-  if (exit === 'timeout') { kill(p.child); throw new Error('Claude Code did not finish the sign-in in time.'); }
-  if (exit !== 0) throw new Error(tail(p.out()) || 'Claude did not accept the code.');
+  if (exit === 'timeout') {
+    kill(p.child);
+    giveBackIfEmpty(botId, 'claude');
+    throw new Error('Claude Code did not finish the sign-in in time.');
+  }
+  if (exit !== 0) {
+    giveBackIfEmpty(botId, 'claude');
+    throw new Error(tail(p.out()) || 'Claude did not accept the code.');
+  }
 }
 
 /** Codex: start `codex login --device-auth` in the bot's own CODEX_HOME; returns the page and code to enter. */
@@ -157,7 +176,7 @@ async function startCodex(botId: string): Promise<{ url: string; code: string }>
   if (!bin) throw new Error('The Codex CLI is not installed on this computer, so it cannot sign in. Install it, or use an API key.');
   const dir = botEnvDirs(botId).CODEX_HOME;
   if (!dir) throw new Error('This bot has no config folder of its own (BL_BOT_HOME=shared).');
-  detachShared(path.join(dir, 'auth.json'), SHARED_AUTH.codex());
+  claimOwnAuth(botId, 'codex');
   const r = run(bin, ['login', '--device-auth'], loginEnv({ CODEX_HOME: dir }));
   const mine: Extract<Pending, { kind: 'codex' }> = { kind: 'codex', ...r, timer: setTimeout(() => cancelLogin(botId), WAIT_MS), url: '', code: '' };
   pending.set(botId, mine);
@@ -168,6 +187,7 @@ async function startCodex(botId: string): Promise<{ url: string; code: string }>
     clearTimeout(mine.timer);
     mine.result = code === 0 ? 'done' : tail(r.out()) || 'Codex did not finish the sign-in.';
     if (code === 0) stopHarness(botId); // the next turn starts with the new login
+    else giveBackIfEmpty(botId, 'codex');
   });
   for (let i = 0; i < 75 && !exited; i++) {
     const t = clean(r.out());
@@ -213,7 +233,8 @@ authApi.post('/bots/:id/login', async (c) => {
   try {
     if (bot.harness === 'claude-code') return c.json({ kind: 'claude', url: await startClaude(bot.id) });
     if (bot.harness === 'codex') return c.json({ kind: 'codex', ...(await startCodex(bot.id)) });
-    return c.json({ error: `${bot.harness} signs in with its own tools` }, 400);
+    if (bot.harness === 'demo') return c.json({ error: 'The demo bot needs no sign-in.' }, 400);
+    return c.json({ error: `${bot.harness} has no browser sign-in here: give it a key in Setup, or sign in with its own CLI.` }, 400);
   } catch (e) {
     return c.json({ error: (e as Error).message.slice(0, 300) }, 502);
   }

@@ -320,7 +320,8 @@ async function fillModels(select, harness, selected) {
     const { models, current } = await modelsFor(harness);
     const list = selected && !models.some((m) => m.value === selected) ? [{ value: selected, name: selected }, ...models] : models;
     select.innerHTML =
-      `<option value="">${current ? `Default (${esc(current)})` : 'Harness default'}</option>` +
+      // Show the default by its name: some harnesses (DeepSeek) use structured ids like ["route","model"].
+      `<option value="">${current ? `Default (${esc(models.find((m) => m.value === current)?.name ?? current)})` : 'Harness default'}</option>` +
       list.map((m) => `<option value="${esc(m.value)}"${m.value === selected ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
     select.disabled = false;
     return `${models.length} model${models.length === 1 ? '' : 's'} on ${def?.name ?? harness} (${def?.subscription ?? 'its own sign-in'})`;

@@ -64,7 +64,7 @@ Setup: [LOCAL-SETUP.md §5](LOCAL-SETUP.md#5-connect-grok-bot-the-bridge).
 
 | | |
 |---|---|
-| **Harnesses** | Demo (offline, no key), Codex, Claude Code, Pi, OpenCode, DeepSeek Harness |
+| **Harnesses** | Demo (offline, no key), Codex, Claude Code, Pi, DeepSeek Harness (all bundled), OpenCode |
 | **Chat** | turns stream to the page as they happen; tool calls show as one line each |
 | **History** | every turn is a row in `lite.db`; a bot keeps its conversation across restarts |
 | **Approvals** | an ACP permission request becomes a card you answer (allow / always / deny) |
@@ -73,16 +73,26 @@ Setup: [LOCAL-SETUP.md §5](LOCAL-SETUP.md#5-connect-grok-bot-the-bridge).
 
 ## Harnesses
 
-Every option here speaks ACP over stdio, so adding one is a row in `server/src/harness.ts`:
+Every option speaks ACP over stdio, so adding one is a row in `server/src/harness.ts`. All of these
+except OpenCode **ship with `npm install`**, pinned to Bot HQ's versions, and run under this Node:
 
-```ts
-{ id: 'deepseek', name: 'DeepSeek Harness', subscription: 'Its own providers', command: ['dsh', '--profile', 'acp'] }
-```
+| Harness | Ships as | Signs in with | Status on a fresh install |
+|---|---|---|---|
+| Demo | built in | nothing | answers offline, canned replies |
+| Codex | `@agentclientprotocol/codex-acp` | ChatGPT plan (OAuth) **or** OpenAI key | needs the Codex CLI for plan sign-in |
+| Claude Code | `@agentclientprotocol/claude-agent-acp` | Claude plan (OAuth) **or** Anthropic key | needs the Claude Code CLI for plan sign-in |
+| Pi | `pi-acp` + `@earendil-works/pi-coding-agent` (the Pi CLI) | any key Pi supports (OpenRouter, Anthropic, OpenAI, DeepSeek), or `pi` then `/login` | loads; needs a key or sign-in to answer |
+| DeepSeek Harness | `@deepseek-ai/dsh`, run as `dsh --profile acp` | DeepSeek key, or OpenRouter key with an OpenRouter-routed model | loads; needs a key to answer; Node 24.9+ |
+| OpenCode | not bundled | its own | install `opencode` on PATH |
 
-**DeepSeek Harness needs a key.** `dsh` boots and serves ACP without one, but a turn fails with
-`no API key for provider route "deepseek-official"`. Either export `DEEPSEEK_API_KEY` in the
-service environment, or pick an OpenRouter-routed model with `OPENROUTER_API_KEY` set — the
-harness passes both through to the adapter process.
+**Pi** is started through `server/scripts/pi-trusted` (`pi-trusted.cmd` on Windows), which runs the
+bundled Pi CLI (or `pi` on PATH) with `--approve`, so the bot's own `.pi/mcp.json` loads without an
+interactive trust prompt. Pi's sign-in and models come from `~/.pi/agent`, linked into each bot.
+
+**DeepSeek Harness** boots and lists models without a key, but a turn fails with
+`no API key for provider route "deepseek-official"` until you save a DeepSeek key in Setup (its
+default route is `deepseek-official` / `deepseek-v4-flash`), or an OpenRouter key and pick an
+OpenRouter-routed model. On a Node older than 24.9 it shows as not installed.
 
 Hermes is deliberately absent: it has no adapter process, it runs in-process in Bot HQ's engine
 loop, which lite does not ship. Listing it here only produced a turn that failed.
@@ -117,33 +127,45 @@ a replayed `sourceRef` returns the same job), `GET …/jobs/:id`, `GET …/bots`
 a question mid-job, so `…/jobs/:id/reply` always answers 409. `node server/dist/grok-outbox-cli.js
 status | redrive --all-dead | alerts` manages dead callbacks.
 
-## Harness adapters
+## Sign-in and keys
 
-`codex-acp`, `claude-agent-acp` and `pi-acp` ship as npm dependencies (Bot HQ's pins) and run under
-this Node, so `npm install` is the whole install.
+**Per bot: subscription (OAuth) or API key.** Codex and Claude Code bots have a Sign-in switch in the
+Engine card. *Plan* uses a ChatGPT or Claude subscription: sign in from the browser (Codex: ChatGPT
+device code; Claude: approve and paste the code, Bot HQ's flow), saved in the bot's own config
+folder, or use the machine's `codex login` / a `claude setup-token` token saved in Setup. *API key*
+uses `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` from Setup. A bot gets only the credential for its mode
+(`bots.auth`), so a key never overrides a plan. Before a login is written for a bot, its link to your
+own `~/.codex/auth.json` or `~/.claude/.credentials.json` is replaced by its own file, so yours are
+never overwritten.
 
-**Sign-in, per bot: subscription (OAuth) or API key.** Codex and Claude Code bots have a Sign-in
-switch in the Engine card. *Plan* uses a ChatGPT or Claude subscription: sign in from the browser
-(Codex: ChatGPT device code; Claude: approve and paste the code, Bot HQ's flow), saved in the bot's
-own config folder, or use the machine's `codex login` / a `claude setup-token` token saved in Setup.
-*API key* uses `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` from Setup. A bot gets only the credential for
-its mode (`bots.auth`), so a key never overrides a plan. Before a login is written for a bot, its
-link to your own `~/.codex/auth.json` or `~/.claude/.credentials.json` is replaced by its own file,
-so yours are never overwritten. Routes: `GET|POST /api/bots/:id/auth`, `POST /api/bots/:id/login`,
-`POST /api/bots/:id/login/finish`, `DELETE /api/bots/:id/login`.
+Pi and DeepSeek Harness read the keys saved in Setup (OpenRouter, DeepSeek, Anthropic, OpenAI) from
+their environment. Keys live in `<dataDir>/secrets.json`, never in git.
 
-On Windows, if `codex.exe`'s path would pass 260 characters, the Codex on PATH is used instead
-(`CODEX_PATH` overrides).
+**Windows notes.** Keep the clone path short (`C:\bot-light`): Windows cannot start a program, or run
+an install script, past 260 characters. If `codex.exe`'s path would pass that, the Codex on PATH is
+used instead (`CODEX_PATH` overrides); if `npm install` fails with `spawn cmd.exe ENOENT`, use a
+shorter path or `npm install --ignore-scripts` (the scripts it skips are no-ops). Sign-ins are linked
+into bots with junctions and hard links, which Windows allows without admin rights.
 
 ## API
 
-`GET /api/health`, `GET /api/harnesses`, `GET /api/harnesses/:id/models`,
-`GET|POST /api/bots`, `DELETE /api/bots/:id`, `POST /api/bots/:id/new-chat`,
-`GET /api/bots/:id/rows`, `POST /api/bots/:id/turns` (SSE), `GET /api/bots/:id/approvals`,
-`POST /api/approvals/:id`.
+Every route except `/api/health` needs the access token (`Authorization: Bearer <token>`, or the
+cookie the `?token=` link sets).
 
-No auth: it binds loopback and is meant for one person on one machine. Do not publish it as-is.
+| Area | Routes |
+|---|---|
+| App | `GET /api/health`, `GET /api/setup`, `POST /api/keys`, `DELETE /api/keys/:name` |
+| Harnesses | `GET /api/harnesses`, `GET /api/harnesses/:id/models` |
+| Bots | `GET\|POST /api/bots`, `PATCH\|DELETE /api/bots/:id`, `POST /api/bots/:id/new-chat`, `GET /api/bots/:id/rows`, `POST /api/bots/:id/turns` (SSE) |
+| Approvals | `GET /api/bots/:id/approvals`, `POST /api/approvals/:id` |
+| Sign-in | `GET\|POST /api/bots/:id/auth`, `POST /api/bots/:id/login`, `POST /api/bots/:id/login/finish`, `DELETE /api/bots/:id/login` |
+| Settings | `GET /api/portraits`, `GET /api/bots/:id/profile`, skills `POST /api/bots/:id/skills` · `PATCH\|DELETE /api/skills/:id`, memories `POST /api/bots/:id/memories` · `DELETE /api/memories/:id`, routines `POST /api/bots/:id/routines` · `PATCH\|DELETE /api/routines/:id` · `POST /api/routines/:id/run` |
+| Grok | `GET /api/bridge`, `POST /api/bots/:id/send-to-grok`; the bridge's own port: see above |
+
+It binds loopback and is meant for one person on one machine. Do not publish it as-is.
 
 ## Tests
 
-`npm test` — the six harness options, DeepSeek's ACP command, per-bot home isolation.
+`npm test` — the six harness options, DeepSeek's ACP command, per-bot home isolation, Setup keys.
+On Windows run `cd server; npx tsx --test test/*.test.ts` (the npm script uses Unix syntax); the
+file-permission test fails there because Windows has no Unix `0600` permissions.
