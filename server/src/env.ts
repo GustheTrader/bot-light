@@ -31,6 +31,25 @@ function accessToken(): string {
   }
 }
 
+/**
+ * Supabase is optional and off by default: SQLite at <dataDir>/lite.db is the shipped store.
+ * When <dataDir>/supabase.json exists (or BL_SUPABASE_URL + BL_SUPABASE_SERVICE_ROLE_KEY are set),
+ * a Supabase-backed store has somewhere to point. The file is 0600 and holds the admin key.
+ */
+export function supabaseConfig(dir: string, proc: NodeJS.ProcessEnv = process.env): { url: string; serviceRoleKey: string; schema: string } | null {
+  const url = proc.BL_SUPABASE_URL;
+  const key = proc.BL_SUPABASE_SERVICE_ROLE_KEY;
+  if (url && key) return { url, serviceRoleKey: key, schema: proc.BL_SUPABASE_SCHEMA ?? 'bot_light' };
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'supabase.json'), 'utf8')) as Record<string, unknown>;
+    const { url: u, serviceRoleKey: k, schema } = raw;
+    if (typeof u === 'string' && u && typeof k === 'string' && k) {
+      return { url: u, serviceRoleKey: k, schema: typeof schema === 'string' && schema ? schema : 'bot_light' };
+    }
+  } catch {}
+  return null;
+}
+
 export const env = {
   dataDir,
   dbPath: path.join(dataDir, 'lite.db'),
@@ -44,4 +63,6 @@ export const env = {
   mcpBaseUrl: process.env.BL_MCP_BASE_URL ?? '',
   /** Set BL_ACCESS_TOKEN to fix it yourself; otherwise one is generated into <dataDir>/token on first boot. */
   accessToken: accessToken(),
+  /** null means the SQLite store is the only one configured. */
+  supabase: supabaseConfig(dataDir),
 };

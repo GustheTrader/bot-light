@@ -20,8 +20,19 @@ the window, the tool lines and the approval cards can be tried before anyone sig
 When the canned answers get old, paste **one** key in the same dialog (OpenRouter or Ollama
 Cloud, also DeepSeek direct, Anthropic, OpenAI). The key lands in `<dataDir>/secrets.json`
 (0600) and on the harness process's environment, so the next turn uses it — no restart. Storage
-is SQLite at `<dataDir>/lite.db`; a Supabase-backed store would be a schema port, not a rewrite,
-and is deliberately not built.
+is SQLite at `<dataDir>/lite.db`.
+
+If you want to point it at Postgres later, the schema is already written: `server/sql/bot_light.sql`
+is the Postgres port of the SQLite tables (same columns, `TIMESTAMPTZ` instead of ISO strings,
+identity `seq`, `ON DELETE CASCADE` on child rows, `service_role` grants, no RLS because nothing
+but the server talks to it). Put `<dataDir>/supabase.json` (0600) in place with
+`{"url":"…","serviceRoleKey":"…","schema":"bot_light"}` — or set `BL_SUPABASE_URL` and
+`BL_SUPABASE_SERVICE_ROLE_KEY` — and `env.supabase` is populated at boot. Nothing reads it until
+the SQLite store is ported; that port is still unbuilt.
+
+PostgREST picks the schema per request: `Accept-Profile: bot_light` on reads and
+`Content-Profile: bot_light` on writes, and a `DELETE` with only the former returns
+`PGRST205 Could not find the table 'public.bots'` because it falls back to `public`.
 
 ## How it fits with Grok Bot: coordinator and workers
 
